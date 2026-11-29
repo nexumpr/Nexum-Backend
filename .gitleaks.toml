@@ -251,3 +251,21 @@ regexes = [
   '''^\s*UserID: "user-a", IdempotencyKey: "clave-idempotencia-frecuencia-01", Title: "Pagar luz",\s*$''',
   '''^\s*UserID: "user-a", IdempotencyKey: "clave-idempotencia-frecuencia-03", Title: "Ahorro",\s*$''',
 ]
+
+# H09-DAST (2026-11-28): `generic-api-key` marca el pin SHA-256 del workflow DAST
+# (`.github/workflows/dast.yml`, commit 7de59e9 de la rama feat/h09-dast) porque
+# `VAR_SHA256: '<64 hex>'` parece clave/valor y el valor tiene entropia alta. Son
+# checksums de ZAP y de sus addons, no credenciales: no autentican contra ningun
+# servicio. Como CI escanea todas las referencias descargadas, el hallazgo bloquea
+# cualquier PR aunque la rama no sea la suya. La excepcion es minima: archivo exacto
+# y solo las cinco variables de checksum con 64 hex; otra asignacion en ese archivo,
+# otro valor u otro archivo siguen generando hallazgo.
+# Verificado con un fixture temporal (2026-11-28): las cinco lineas reales no se
+# marcan; `MY_API_SHA256` en el mismo dast.yml y `OPENAPI_ADDON_SHA256` en otro
+# archivo SI se detectan, junto con una credencial sintetica en config.txt.
+[[rules.allowlists]]
+description = "Checksums SHA-256 de ZAP y addons en el workflow DAST (no son credenciales)"
+condition = "AND"
+paths = ['''^\.github/workflows/dast\.yml$''']
+regexTarget = "line"
+regexes = ['''^\s*(?:ZAP_SHA256|OPENAPI_ADDON_SHA256|AUTOMATION_ADDON_SHA256|COMMONLIB_ADDON_SHA256|NETWORK_ADDON_SHA256):\s*'[0-9a-f]{64}'\s*$''']
