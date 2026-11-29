@@ -199,8 +199,12 @@ class Bootstrap(unittest.TestCase):
             self.assertIn(cmd, self.userdata)
 
     def test_sin_descargas_de_internet(self) -> None:
+        # H09-2: unica excepcion autorizada, el agente oficial desde el repositorio AL2023.
+        # El resto del bootstrap sigue sin descargas de internet.
+        userdata = self.userdata.replace("dnf install -y amazon-cloudwatch-agent", "")
         for patron in ("curl http://", "curl https://", "wget ", "apt-get", "dnf install", "pip install"):
-            self.assertNotIn(patron, self.userdata, patron)
+            self.assertNotIn(patron, userdata, patron)
+        self.assertEqual(self.userdata.count("dnf install"), 1)
 
 
 class ScriptDeBuild(unittest.TestCase):

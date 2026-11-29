@@ -2587,5 +2587,11 @@ Rama de integracion `chore/h08e-oleada2-integracion`; Gate `GATE_H08E_OLEADA_2` 
 - **Rúbrica:** 69 base → **CI/CD/gobierno 7** (ruleset sin bypass + tag/Release) → **Pruebas 8** al fusionar #162 → **Protección de datos 8** por deletion protection efectiva = **73/100** máximo acreditable actual. PITR/S3 siguen sin verificar; observabilidad, WAF/TLS, DAST y E015 legal permanecen bloqueados.
 - **Estados:** `H09_90_LOCAL=PASS`; `GITHUB_RULESET=ACTIVE`; `TAG_RELEASE=CREATED`; `DYNAMODB_DELETION_PROTECTION=APPLIED`; `AWS_APPLY=1_CHANGE`; `MERGE_PR_162=MERGED`; `MERGE_PR_163=PENDIENTE`.
 
+### H09-2 observabilidad — agente journald implementado (2026-11-29)
 
+- **Rama:** `feat/h09-obs-agent` desde `main` `966bd53`.
+- **Implementado:** CloudWatch agent oficial instalado en el bootstrap (paquete AL2023, ARM64), configuración `logs.logs_collected.journald.collect_list` con `units: ["nexum-backend.service"]`, `log_group_name: /nexum/h08i/backend` y `log_stream_name` = instance-id obtenido por IMDSv2. Arranque, habilitación y verificación `is-active`. Retención 7 días ya definida en I-110; IAM runtime con `logs:CreateLogStream`/`PutLogEvents` ya en estado.
+- **Pruebas:** 556 pruebas Terraform OK; `terraform fmt -check` y `validate` PASS. Excepción acotada en el contrato de bootstrap para el único `dnf install` del agente oficial.
+- **Pendiente:** SNS/KMS y `alarm_actions`, apply del Launch Template + instance refresh y verificación de streams de ambas EC2. Sin apply en esta unidad; el agente no está desplegado.
+- **Estados:** `CODE_IMPLEMENTED=YES`; `AWS_NOT_RUN`; `OBSERVABILITY_VERIFIED=NO`.
 

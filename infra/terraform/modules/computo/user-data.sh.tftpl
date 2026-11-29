@@ -173,6 +173,44 @@ systemctl daemon-reload || fail "daemon-reload fallo"
 systemctl enable "$SERVICIO" >/dev/null 2>&1 || fail "no se pudo habilitar $SERVICIO"
 systemctl restart "$SERVICIO" || fail "no se pudo arrancar $SERVICIO"
 
+# H09-2: recoleccion de journald hacia el log group existente. El agente oficial
+# soporta journald de forma nativa (logs.logs_collected.journald.collect_list).
+# El stream usa el instance-id para separar ambas EC2. La app ya redacta secretos.
+if [[ "${habilitar_agente}" == "true" ]]; then
+  log "instalando CloudWatch agent para journald"
+  if [[ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]]; then
+    dnf install -y amazon-cloudwatch-agent >/dev/null 2>&1 || fail "no se pudo instalar amazon-cloudwatch-agent"
+  fi
+  TOKEN="$(curl -fsS -X PUT --max-time 2 -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token || true)"
+  INSTANCE_ID="$(curl -fsS --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id || true)"
+  [[ -n "$INSTANCE_ID" ]] || fail "no se pudo obtener instance-id para el stream de logs"
+  install -d -m 0755 /opt/aws/amazon-cloudwatch-agent/etc
+  cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<JSON
+{
+  "agent": { "metrics_collection_interval": 60, "run_as_user": "root", "usage_data": false },
+  "logs": {
+    "force_flush_interval": 5,
+    "logs_collected": {
+      "journald": {
+        "collect_list": [
+          {
+            "units": ["$${SERVICIO}"],
+            "log_group_name": "${log_group}",
+            "log_stream_name": "$INSTANCE_ID"
+          }
+        ]
+      }
+    }
+  }
+}
+JSON
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json >/dev/null 2>&1 || fail "configuracion del CloudWatch agent invalida"
+  systemctl enable amazon-cloudwatch-agent >/dev/null 2>&1 || fail "no se pudo habilitar amazon-cloudwatch-agent"
+  systemctl restart amazon-cloudwatch-agent || fail "no se pudo arrancar amazon-cloudwatch-agent"
+  systemctl is-active --quiet amazon-cloudwatch-agent || fail "amazon-cloudwatch-agent no quedo activo"
+  log "CloudWatch agent activo: journald $${SERVICIO} -> ${log_group} stream=$INSTANCE_ID"
+fi
+
 # Diagnostico FCM (solo metadatos y estados; nunca valores ni secretos).
 if [[ -f "$ENV_FILE" ]]; then
   log "diag fcm claves=$(sed -n 's/^\(NEXUM_FCM_[A-Z_]*\)=.*/\1/p' "$ENV_FILE" 2>/dev/null | sort | tr '\n' ',')"
