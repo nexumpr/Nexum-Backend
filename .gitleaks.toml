@@ -251,3 +251,15 @@ regexes = [
   '''^\s*UserID: "user-a", IdempotencyKey: "clave-idempotencia-frecuencia-01", Title: "Pagar luz",\s*$''',
   '''^\s*UserID: "user-a", IdempotencyKey: "clave-idempotencia-frecuencia-03", Title: "Ahorro",\s*$''',
 ]
+
+# H09 (2026-11-29): gitleaks escanea todas las refs. El commit 7de59e9 de la rama
+# DAST contiene `OPENAPI_ADDON_SHA256: '<64 hex>'`; es el digest del complemento
+# OpenAPI de ZAP, no una credencial. La excepcion es minima: ruta exacta y linea
+# exacta con nombre de variable y digest de 64 hex. Otro valor u otra linea siguen
+# generando hallazgo; no se excluye la ruta completa.
+[[rules.allowlists]]
+description = "Digest SHA-256 del complemento OpenAPI en el workflow DAST (no es credencial)"
+condition = "AND"
+paths = ['''^\.github/workflows/dast\.yml$''']
+regexTarget = "line"
+regexes = ['''^\s*OPENAPI_ADDON_SHA256:\s*'[0-9a-f]{64}'\s*$''']

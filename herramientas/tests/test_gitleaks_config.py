@@ -96,8 +96,8 @@ class ConfiguracionGitleaks(unittest.TestCase):
         rutas = re.findall(r"regexes\s*=\s*\[\s*'''(.*?)'''", self.sin_comentarios)
         self.assertEqual(
             len(rutas),
-            21,
-            "manifiesto + constante de estado de I-120 + passphrase sintetica E001 + clave de idempotencia E001 + convencion sintetica de la oleada E007-E011 + literal no-hex de la prueba E010 + excepciones de la Oleada 2 (movimientos, metas, recurrencia) + excepciones Oleadas 4/5 (7 falsos positivos) + Idempotency-Key sinteticas de recordatorios (Oleada 5) + Idempotency-Key sintetica historica H09-1 (XFF)",
+            22,
+            "manifiesto + constante de estado de I-120 + passphrase sintetica E001 + clave de idempotencia E001 + convencion sintetica de la oleada E007-E011 + literal no-hex de la prueba E010 + excepciones de la Oleada 2 (movimientos, metas, recurrencia) + excepciones Oleadas 4/5 (7 falsos positivos) + Idempotency-Key sinteticas de recordatorios (Oleada 5) + Idempotency-Key sintetica historica H09-1 (XFF) + digest OpenAPI del workflow DAST (H09)",
         )
         candidatos = [r for r in rutas if "[a-f0-9]{64}" in r]
         self.assertEqual(len(candidatos), 1)
@@ -117,6 +117,14 @@ class ConfiguracionGitleaks(unittest.TestCase):
             '  "sdd/_control/H08/ROTACION_SECRETOS_I060.md": "AKIAIOSFODNN7EXAMPLE"',
             patron.replace("\\\\", "\\"),
         )
+
+    def test_excepcion_digest_dast_es_acotada(self) -> None:
+        bloque = _bloque(self.texto, "Digest SHA-256 del complemento OpenAPI")
+        self.assertIn('condition = "AND"', bloque)
+        self.assertIn("dast", bloque)
+        self.assertIn("workflows", bloque)
+        self.assertIn("OPENAPI_ADDON_SHA256", bloque)
+        self.assertIn("[0-9a-f]{64}", bloque)
 
     def test_excepcion_passphrase_sintetica_e001_es_acotada(self) -> None:
         bloque = _bloque(self.texto, "Contrasena sintetica de pruebas E001")
