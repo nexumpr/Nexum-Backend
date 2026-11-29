@@ -176,7 +176,8 @@ class GitHubOIDC(unittest.TestCase):
         for workflow in (RAIZ / ".github" / "workflows").glob("*.yml"):
             text = _leer(workflow)
             if workflow.name == "cd-backend.yml":
-                # I-090: OIDC permitido SOLO en el despliegue manual con entorno protegido.
+                # I-090: OIDC de AWS permitido SOLO en el despliegue manual con
+                # entorno protegido.
                 self.assertIn("workflow_dispatch:", text)
                 self.assertIn("environment: aws-deploy", text)
                 self.assertIn("id-token: write", text)
@@ -184,6 +185,23 @@ class GitHubOIDC(unittest.TestCase):
                 self.assertNotIn("push:", text)
                 self.assertNotIn("AWS_ACCESS_KEY_ID", text)
                 self.assertNotIn("AWS_SECRET_ACCESS_KEY", text)
+                continue
+            if workflow.name == "go-backend.yml":
+                # H09-DAST: `id-token` de GitHub para atestaciones SLSA. No es
+                # OIDC de AWS ni sustituye al SCP que bloquea el despliegue:
+                # debe convivir con attest-build-provenance y NO con
+                # credenciales/roles de AWS.
+                self.assertIn("actions/attest-build-provenance@", text)
+                self.assertIn("attestations: write", text)
+                self.assertIn("id-token: write", text)
+                for prohibido in (
+                    "aws-actions/configure-aws-credentials",
+                    "role-to-assume",
+                    "sts.amazonaws.com",
+                    "AWS_ACCESS_KEY_ID",
+                    "AWS_SECRET_ACCESS_KEY",
+                ):
+                    self.assertNotIn(prohibido, text, prohibido)
                 continue
             self.assertNotIn("id-token: write", text)
             self.assertNotIn("aws-actions/configure-aws-credentials", text)
