@@ -550,6 +550,39 @@ class EscaneoIaCReal(unittest.TestCase):
             self.assertNotIn(prohibido, tramo)
 
 
+class ExcepcionGitleaksDAST(unittest.TestCase):
+    """La excepcion de checksums DAST debe ser minima y no ocultar credenciales."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        texto = _leer(RAIZ / ".gitleaks.toml")
+        cls.bloque = texto.split("Checksums oficiales de ZAP y add-ons")[1].split(
+            "[[rules.allowlists]]"
+        )[0]
+        cls.patron = re.search(r"regexes\s*=\s*\[\s*'''(.*?)'''", cls.bloque).group(1)
+
+    def test_solo_workflow_dast_y_condition_and(self) -> None:
+        self.assertIn('condition = "AND"', self.bloque)
+        self.assertIn(r"^\.github/workflows/dast\.yml$", self.bloque)
+        self.assertNotIn("BASELINE_SHA256", self.bloque)
+
+    def test_fixture_positiva_checksums_oficiales(self) -> None:
+        hex64 = "a" * 64
+        for prefijo in (
+            "ZAP",
+            "OPENAPI_ADDON",
+            "AUTOMATION_ADDON",
+            "COMMONLIB_ADDON",
+            "NETWORK_ADDON",
+        ):
+            self.assertRegex(f"{prefijo}_SHA256: '{hex64}'", self.patron, prefijo)
+
+    def test_fixture_negativa_otra_credencial_sigue_detectandose(self) -> None:
+        hex64 = "a" * 64
+        for nombre in ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "OPENAPI_ADDON_API_KEY"):
+            self.assertNotRegex(f"{nombre}: '{hex64}'", self.patron, nombre)
+
+
 class DocumentosDeGobierno(unittest.TestCase):
     def test_gates_pr_declara_checks_y_estado_activo(self) -> None:
         texto = _leer(GATES)
