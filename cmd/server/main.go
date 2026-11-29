@@ -36,7 +36,14 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 
 	// H09-3: evento de arranque consumido por el metric filter `startup`.
 	// Sin secretos: version del build y hostname de la instancia.
-	telemetry.NewEventLogger(logger).Startup(ctx, telemetry.BuildVersion(), telemetry.NodeID())
+	eventos := telemetry.NewEventLogger(logger)
+	version := telemetry.BuildVersion()
+	eventos.Startup(ctx, version, telemetry.NodeID())
+
+	// H09-90: una variable de entorno no demuestra el origen del artefacto. Se
+	// concilia el sha declarado por la ruta del release con la revision que el
+	// compilador grabo en el binario; una discrepancia se registra como ERROR.
+	eventos.BuildIdentity(ctx, telemetry.ReconciliarIdentidadRelease(version, telemetry.RevisionEmbebida()))
 
 	// A-090: registro de salud conectado al runtime real. No se registran
 	// dependencias todavía (DynamoDB/Redis se integran en I-040/I-050); por

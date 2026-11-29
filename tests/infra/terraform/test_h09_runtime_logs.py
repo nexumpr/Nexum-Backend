@@ -112,16 +112,52 @@ class RuntimeEnvEstatico(unittest.TestCase):
         self.assertIn("ReadWritePaths=/var/log/nexum", self.render)
         self.assertIn("ProtectSystem=strict", self.render)
         self.assertIn("52428800", self.render)
-        self.assertIn("truncate -s 0", self.render)
+        self.assertIn("truncate -c -s 0", self.render)
+
+    def test_rotador_sin_privilegios(self) -> None:
+        # El rotador opera sobre un archivo del propio servicio: no necesita root.
+        # Ejecutarlo como `nexum` elimina el salto de privilegio que permitiria que
+        # un backend comprometido hiciera leer o truncar rutas ajenas.
+        inicio = self.render.index("[Service]", self.render.index("nexum-rotar-log.service"))
+        fin = self.render.index("\nUNIT", inicio)
+        unidad = self.render[inicio:fin]
+        self.assertIn("User=nexum", unidad)
+        self.assertIn("Group=nexum", unidad)
+        self.assertIn("CapabilityBoundingSet=", unidad)
+        self.assertIn("RestrictAddressFamilies=AF_UNIX", unidad)
+        self.assertIn("UMask=0077", unidad)
+
+    def test_rotador_no_rechaza_enlaces_ni_copia_no_atomica(self) -> None:
+        inicio = self.render.index("cat > \"$ROTADOR\"")
+        fin = self.render.index("\nROT\n", inicio)
+        script = self.render[inicio:fin]
+        self.assertIn('[[ -L "$ARCHIVO"', script)
+        self.assertIn("enlaces duros", script)
+        # La copia no puede ir directa al destino final ni truncarse a ciegas.
+        self.assertNotIn('cp -f "$ARCHIVO" "$ARCHIVO.1"', script)
+        self.assertIn('temporal="$COPIA.tmp"', script)
+        self.assertIn('mv -f "$temporal" "$COPIA"', script)
+        self.assertIn("no se trunca", script)
+
+    def test_archivo_de_log_creado_antes_del_arranque(self) -> None:
+        # El agente necesita la ruta existente y el rotador necesita que el archivo
+        # sea del usuario del servicio antes de que systemd lo abra.
+        creacion = self.render.index('install -m 0640 -o "$USUARIO" -g "$USUARIO" /dev/null "$DIR_LOGS/backend.log"')
+        arranque = self.render.index('systemctl start "$SERVICIO"')
+        self.assertLess(creacion, arranque)
+
+    def test_agente_antes_del_primer_arranque_sin_reinicio(self) -> None:
+        # Capturar `startup` reiniciando un backend que ya podria estar atendiendo
+        # peticiones es un riesgo de disponibilidad: el health check grace no
+        # demuestra ausencia de trafico. El agente arranca primero y el backend
+        # arranca una sola vez.
+        agente = self.render.index("if instalar_agente_cloudwatch")
+        arranque = self.render.index('systemctl start "$SERVICIO"')
+        self.assertLess(agente, arranque)
+        self.assertNotIn('systemctl restart "$SERVICIO"', self.render)
 
     def test_directorio_de_logs_con_permisos_minimos(self) -> None:
         self.assertIn('install -d -m 0750 -o "$USUARIO" -g "$USUARIO" "$DIR_ESTADO" "$DIR_LOGS"', self.render)
-
-    def test_reinicia_backend_tras_agente_para_capturar_startup(self) -> None:
-        inicio = self.render.index("if instalar_agente_cloudwatch")
-        reinicio = self.render.index('systemctl restart "$SERVICIO"', inicio)
-        self.assertGreater(reinicio, inicio)
-        self.assertIn("capturar el evento startup", self.render)
 
     def test_user_data_comprimido_bajo_el_limite_de_aws(self) -> None:
         # AWS limita el user data a 16 384 bytes; Terraform envia base64(gzip).
@@ -168,13 +204,15 @@ class RotacionEjecutable(unittest.TestCase):
         fin = render.index("\nROT\n", inicio)
         return render[inicio:fin]
 
-    def _ejecutar(self, contenido: bytes, limite: str) -> tuple[int, bytes, bool]:
+    def _ejecutar(self, contenido: bytes, limite: str, destino_copia: str | None = None) -> tuple[int, bytes, bool]:
         with tempfile.TemporaryDirectory(prefix="h09-rot-") as carpeta:
             archivo = Path(carpeta) / "backend.log"
             archivo.write_bytes(contenido)
             guion = self._rotador().replace(
                 'ARCHIVO="/var/log/nexum/backend.log"', f'ARCHIVO="{archivo.as_posix()}"'
             )
+            if destino_copia is not None:
+                guion = guion.replace('COPIA="$ARCHIVO.1"', f'COPIA="{destino_copia}"')
             entorno = dict(os.environ)
             entorno["NEXUM_LOG_MAX_BYTES"] = limite
             resultado = subprocess.run(
@@ -204,6 +242,65 @@ class RotacionEjecutable(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertEqual(actual, contenido)
         self.assertFalse(copia)
+
+    def test_no_trunca_si_la_copia_falla(self) -> None:
+        # Defecto real de la version anterior: `cp ... || true` seguido de un
+        # truncado incondicional destruia el log cuando la copia fallaba.
+        contenido = b"z" * 200
+        with tempfile.TemporaryDirectory(prefix="h09-sin-destino-") as carpeta:
+            destino = (Path(carpeta) / "noexiste" / "backend.log.1").as_posix()
+            codigo, actual, _ = self._ejecutar(contenido, "50", destino_copia=destino)
+        self.assertEqual(codigo, 0, "el timer no debe fallar en bucle")
+        self.assertEqual(actual, contenido, "sin copia verificada no se puede truncar")
+
+    def test_copia_publicada_sin_restos_temporales(self) -> None:
+        contenido = b"w" * 300
+        with tempfile.TemporaryDirectory(prefix="h09-atomico-") as carpeta:
+            archivo = Path(carpeta) / "backend.log"
+            archivo.write_bytes(contenido)
+            guion = self._rotador().replace(
+                'ARCHIVO="/var/log/nexum/backend.log"', f'ARCHIVO="{archivo.as_posix()}"'
+            )
+            entorno = dict(os.environ)
+            entorno["NEXUM_LOG_MAX_BYTES"] = "50"
+            resultado = subprocess.run(
+                [BASH, "-c", guion], capture_output=True, text=True, timeout=30, env=entorno
+            )
+            self.assertEqual(resultado.returncode, 0, resultado.stderr)
+            self.assertEqual(archivo.read_bytes(), b"")
+            self.assertEqual((Path(carpeta) / "backend.log.1").read_bytes(), contenido)
+            self.assertFalse((Path(carpeta) / "backend.log.1.tmp").exists())
+
+    def test_rechaza_enlace_simbolico(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="h09-symlink-") as carpeta:
+            objetivo = Path(carpeta) / "objetivo.txt"
+            objetivo.write_bytes(b"q" * 400)
+            enlace = Path(carpeta) / "backend.log"
+            try:
+                enlace.symlink_to(objetivo)
+            except (OSError, NotImplementedError) as exc:  # Windows sin privilegios
+                self.skipTest(f"enlaces simbolicos no disponibles: {exc}")
+            guion = self._rotador().replace(
+                'ARCHIVO="/var/log/nexum/backend.log"', f'ARCHIVO="{enlace.as_posix()}"'
+            )
+            entorno = dict(os.environ)
+            entorno["NEXUM_LOG_MAX_BYTES"] = "50"
+            resultado = subprocess.run(
+                [BASH, "-c", guion], capture_output=True, text=True, timeout=30, env=entorno
+            )
+            self.assertEqual(resultado.returncode, 0, resultado.stderr)
+            self.assertEqual(objetivo.read_bytes(), b"q" * 400, "no se debe truncar el objetivo")
+
+    def test_archivo_ausente_no_falla(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="h09-ausente-") as carpeta:
+            guion = self._rotador().replace(
+                'ARCHIVO="/var/log/nexum/backend.log"',
+                f'ARCHIVO="{(Path(carpeta) / "backend.log").as_posix()}"',
+            )
+            resultado = subprocess.run(
+                [BASH, "-c", guion], capture_output=True, text=True, timeout=30
+            )
+            self.assertEqual(resultado.returncode, 0, resultado.stderr)
 
 
 if __name__ == "__main__":

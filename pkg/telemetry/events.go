@@ -33,6 +33,9 @@ const (
 	EventSchedulerTick = "scheduler_tick"
 	// EventAWSError se emite cuando una dependencia AWS devuelve AccessDenied.
 	EventAWSError = "aws_error"
+	// EventBuildIdentity se emite al arrancar con la conciliacion entre la version
+	// declarada del despliegue y la revision VCS embebida en el binario.
+	EventBuildIdentity = "build_identity"
 )
 
 const (
@@ -43,6 +46,7 @@ const (
 	DefaultLatido  = 60 * time.Second
 	claveVersion   = "NEXUM_BUILD_VERSION"
 	claveNodeID    = "NEXUM_NODE_ID"
+	claveRevision  = "vcs.revision"
 	versionUnknown = "unknown"
 )
 
@@ -91,6 +95,116 @@ func NodeID() string {
 		return host
 	}
 	return versionUnknown
+}
+
+// Estados de la conciliacion de identidad del release.
+const (
+	// IdentidadCoincide: el sha del release declarado es prefijo de la revision
+	// con la que se compilo el binario.
+	IdentidadCoincide = "COINCIDE"
+	// IdentidadDiscrepancia: el artefacto NO proviene del commit que declara.
+	IdentidadDiscrepancia = "DISCREPANCIA"
+	// IdentidadSinRevision: el binario no lleva `vcs.revision` (build sin VCS).
+	IdentidadSinRevision = "SIN_REVISION_EMBEBIDA"
+	// IdentidadSinSha: la version declarada no tiene sufijo `+<sha>`.
+	IdentidadSinSha = "VERSION_SIN_SHA"
+	// IdentidadNoAplica: no hay version declarada; se usa la embebida.
+	IdentidadNoAplica = "NO_APLICA"
+)
+
+// IdentidadRelease es la conciliacion entre lo que el despliegue declara y lo que
+// el binario lleva grabado. El SHA de un commit no es un secreto: puede figurar en
+// logs y metricas.
+type IdentidadRelease struct {
+	VersionDeclarada string
+	RevisionEmbebida string
+	ShaDeclarado     string
+	Estado           string
+}
+
+// RevisionEmbebida devuelve la revision VCS completa que `-buildvcs` grabo en el
+// binario, o cadena vacia si el build no la incluye.
+func RevisionEmbebida() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	for _, ajuste := range info.Settings {
+		if ajuste.Key == claveRevision {
+			return strings.TrimSpace(ajuste.Value)
+		}
+	}
+	return ""
+}
+
+// ReconciliarIdentidadRelease comprueba que el binario se compilo desde el commit
+// que el release declara. `NEXUM_BUILD_VERSION` lo deriva el bootstrap de la ruta
+// S3 publicada (`releases/vX.Y.Z+sha12/...`), pero una variable de entorno no
+// demuestra por si sola el origen del artefacto: la prueba es que su sufijo sha
+// sea prefijo de la revision real embebida por el compilador.
+//
+// Una discrepancia es un defecto de cadena de suministro (artefacto de otro
+// commit, promocion cruzada, ruta manipulada), no un detalle cosmetico.
+func ReconciliarIdentidadRelease(version, revision string) IdentidadRelease {
+	identidad := IdentidadRelease{
+		VersionDeclarada: strings.TrimSpace(version),
+		RevisionEmbebida: strings.TrimSpace(revision),
+		Estado:           IdentidadNoAplica,
+	}
+	if identidad.VersionDeclarada == "" || identidad.VersionDeclarada == versionUnknown {
+		return identidad
+	}
+	if i := strings.LastIndex(identidad.VersionDeclarada, "+"); i >= 0 {
+		identidad.ShaDeclarado = strings.ToLower(strings.TrimSpace(identidad.VersionDeclarada[i+1:]))
+	}
+	if identidad.ShaDeclarado == "" || !esShaHex(identidad.ShaDeclarado) {
+		identidad.Estado = IdentidadSinSha
+		return identidad
+	}
+	if identidad.RevisionEmbebida == "" {
+		identidad.Estado = IdentidadSinRevision
+		return identidad
+	}
+	if strings.HasPrefix(strings.ToLower(identidad.RevisionEmbebida), identidad.ShaDeclarado) {
+		identidad.Estado = IdentidadCoincide
+		return identidad
+	}
+	identidad.Estado = IdentidadDiscrepancia
+	return identidad
+}
+
+func esShaHex(valor string) bool {
+	if len(valor) < 7 || len(valor) > 40 {
+		return false
+	}
+	for _, caracter := range valor {
+		if (caracter < '0' || caracter > '9') && (caracter < 'a' || caracter > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// BuildIdentity registra la conciliacion. Una discrepancia se emite como ERROR
+// para que sea visible en CloudWatch y en la consola de arranque; no se oculta
+// como advertencia. El proceso sigue sirviendo para no provocar una caida por un
+// problema de etiquetado, pero el hecho queda registrado y es detectable.
+func (e *EventLogger) BuildIdentity(ctx context.Context, identidad IdentidadRelease) {
+	if e == nil || e.logger == nil {
+		return
+	}
+	atributos := []any{
+		slog.String("event", EventBuildIdentity),
+		slog.String("build_version", identidad.VersionDeclarada),
+		slog.String("vcs_revision", identidad.RevisionEmbebida),
+		slog.String("declared_sha", identidad.ShaDeclarado),
+		slog.String("build_identity", identidad.Estado),
+	}
+	if identidad.Estado == IdentidadDiscrepancia {
+		e.logger.ErrorContext(ctx, "el binario no proviene del commit declarado", atributos...)
+		return
+	}
+	e.logger.InfoContext(ctx, "identidad de release", atributos...)
 }
 
 // Startup registra el arranque una sola vez.

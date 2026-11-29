@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -204,5 +205,112 @@ func TestNodeIDPrefiereEntornoExplicito(t *testing.T) {
 	t.Setenv("NEXUM_NODE_ID", "i-0123456789abcdef0")
 	if got := NodeID(); got != "i-0123456789abcdef0" {
 		t.Fatalf("NodeID=%q, se esperaba el instance-id del despliegue", got)
+	}
+}
+
+// H09-90: la version declarada debe corresponder con la revision embebida por
+// `-buildvcs`. Una variable de entorno, sola, no demuestra el origen del binario.
+func TestReconciliarIdentidadRelease(t *testing.T) {
+	casos := []struct {
+		nombre   string
+		version  string
+		revision string
+		esperado string
+		shaVisto string
+	}{
+		{
+			nombre:   "coincide el sha12 del release",
+			version:  "v0.22.1+08fedef74339",
+			revision: "08fedef74339c90450537e76c4e9083b848ca249",
+			esperado: IdentidadCoincide,
+			shaVisto: "08fedef74339",
+		},
+		{
+			nombre:   "discrepancia: otro commit",
+			version:  "v0.22.1+08fedef74339",
+			revision: "a16ab955b7caea47f94ead2d7f49d409a7157a33",
+			esperado: IdentidadDiscrepancia,
+			shaVisto: "08fedef74339",
+		},
+		{
+			nombre:   "sin revision embebida",
+			version:  "v0.22.1+08fedef74339",
+			revision: "",
+			esperado: IdentidadSinRevision,
+			shaVisto: "08fedef74339",
+		},
+		{
+			nombre:   "version sin sufijo sha",
+			version:  "0.22.1",
+			revision: "08fedef74339c90450537e76c4e9083b848ca249",
+			esperado: IdentidadSinSha,
+		},
+		{
+			nombre:   "sin version declarada",
+			version:  "",
+			revision: "08fedef74339c90450537e76c4e9083b848ca249",
+			esperado: IdentidadNoAplica,
+		},
+		{
+			nombre:   "version unknown",
+			version:  "unknown",
+			revision: "08fedef74339c90450537e76c4e9083b848ca249",
+			esperado: IdentidadNoAplica,
+		},
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			got := ReconciliarIdentidadRelease(caso.version, caso.revision)
+			if got.Estado != caso.esperado {
+				t.Fatalf("estado=%q, se esperaba %q", got.Estado, caso.esperado)
+			}
+			if caso.shaVisto != "" && got.ShaDeclarado != caso.shaVisto {
+				t.Fatalf("sha declarado=%q, se esperaba %q", got.ShaDeclarado, caso.shaVisto)
+			}
+		})
+	}
+}
+
+func TestBuildIdentityRegistraDiscrepanciaComoError(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewJSONLogger(&buf, slog.LevelInfo)
+	identidad := ReconciliarIdentidadRelease("v0.22.1+08fedef74339", "a16ab955b7caea47f94ead2d7f49d409a7157a33")
+	NewEventLogger(logger).BuildIdentity(context.Background(), identidad)
+
+	eventos := leerEventos(t, &buf)
+	if len(eventos) != 1 {
+		t.Fatalf("eventos=%d, se esperaba 1", len(eventos))
+	}
+	evento := eventos[0]
+	if evento["event"] != EventBuildIdentity {
+		t.Fatalf("event=%v", evento["event"])
+	}
+	if evento["build_identity"] != IdentidadDiscrepancia {
+		t.Fatalf("build_identity=%v", evento["build_identity"])
+	}
+	if evento["level"] != "ERROR" {
+		t.Fatalf("level=%v, una discrepancia no puede pasar como INFO", evento["level"])
+	}
+	// El SHA no es un secreto, pero no se deben filtrar tokens ni credenciales.
+	if _, existe := evento["refreshToken"]; existe {
+		t.Fatal("el evento no debe contener tokens")
+	}
+}
+
+func TestBuildIdentityCoincidenteEsInfo(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewJSONLogger(&buf, slog.LevelInfo)
+	identidad := ReconciliarIdentidadRelease("v0.22.1+08fedef74339", "08fedef74339c90450537e76c4e9083b848ca249")
+	NewEventLogger(logger).BuildIdentity(context.Background(), identidad)
+
+	eventos := leerEventos(t, &buf)
+	if len(eventos) != 1 {
+		t.Fatalf("eventos=%d, se esperaba 1", len(eventos))
+	}
+	if eventos[0]["level"] != "INFO" {
+		t.Fatalf("level=%v", eventos[0]["level"])
+	}
+	if eventos[0]["build_identity"] != IdentidadCoincide {
+		t.Fatalf("build_identity=%v", eventos[0]["build_identity"])
 	}
 }

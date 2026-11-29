@@ -51,6 +51,19 @@ install -d -m 0755 -o root -g root "$DIR_BIN" || fail "no se pudo crear $DIR_BIN
 install -d -m 0750 -o "$USUARIO" -g "$USUARIO" "$DIR_ESTADO" "$DIR_LOGS" || fail "no se pudieron crear directorios de estado"
 install -d -m 0750 -o root -g "$USUARIO" "$DIR_CFG" || fail "no se pudo crear $DIR_CFG"
 
+# H09-90: el archivo de log se crea aqui, con dueno del servicio y 0640, ANTES de
+# arrancar nada. Tres motivos:
+#   1. El agente CloudWatch necesita la ruta existente para arrancar; si no, falla.
+#   2. `StandardOutput=append:` reutiliza el archivo si ya existe, de modo que el
+#      propietario no depende de como lo cree systemd.
+#   3. El rotador puede ejecutarse con el usuario del servicio (sin root) porque
+#      el archivo es suyo. No hay salto de privilegio posible.
+# No se trunca si ya existe (cloud-init podria reejecutarse).
+if [[ ! -f "$DIR_LOGS/backend.log" ]]; then
+  install -m 0640 -o "$USUARIO" -g "$USUARIO" /dev/null "$DIR_LOGS/backend.log" \
+    || fail "no se pudo crear $DIR_LOGS/backend.log"
+fi
+
 descargar() {
   local uri="$1" destino="$2" sha_esperado="$3" etiqueta="$4"
   aws s3 cp --only-show-errors "$uri" "$destino" || fail "no se pudo descargar $etiqueta desde $uri"
@@ -166,9 +179,13 @@ fi
 
 # H09-90: APP_ENV, identidad de nodo y version de release explicitos.
 #
-#  * APP_ENV lo lee `cmd/server` para el metadata de sistema y health exige
-#    REDIS_TLS=true en PRODUCTION (el bundle v3 lo fija). runtime.env se carga
-#    despues de backend.env en la unidad, por lo que este valor prevalece.
+#  * APP_ENV lo lee `cmd/server` para el metadata de sistema. Ademas, en
+#    PRODUCTION el cliente de readiness (`internal/infrastructure/health`)
+#    exige REDIS_TLS=true y usuario/contrasena RBAC, y falla cerrado si faltan:
+#    un /ready 200 con redis=UP en PRODUCTION es prueba funcional de que el
+#    bundle los aporta, sin necesidad de leer sus valores.
+#    runtime.env se carga despues de backend.env en la unidad, por lo que este
+#    valor prevalece.
 #  * NEXUM_NODE_ID usa el instance-id real de IMDSv2; si no responde, cae al
 #    hostname. Nunca deja el campo vacio.
 #  * NEXUM_BUILD_VERSION se deriva de la ruta S3 del release publicado, que es
@@ -209,31 +226,127 @@ fi
 
 systemctl daemon-reload || fail "daemon-reload fallo"
 systemctl enable "$SERVICIO" >/dev/null 2>&1 || fail "no se pudo habilitar $SERVICIO"
-systemctl restart "$SERVICIO" || fail "no se pudo arrancar $SERVICIO"
+
+# H09-2/H09-90: recoleccion de /var/log/nexum/backend.log (JSON) hacia el log group.
+#
+# Orden deliberado: el agente se instala y arranca ANTES del primer arranque del
+# backend. El agente hace `tail --lines=0`, de modo que solo ve lo que se escriba
+# despues; arrancandolo primero se captura el evento `startup` del unico arranque
+# SIN reiniciar despues un backend que ya podria estar recibiendo trafico (el
+# health check grace del target group no demuestra ausencia de peticiones).
+#
+# Reproducibilidad: el RPM oficial ARM64 de AL2023 se publica en el bucket de
+# artefactos (Terraform `aws_s3_object`) y se descarga por el gateway endpoint de
+# S3, sin Internet ni NAT. El SHA-256 y la version estan fijados en
+# `infra/terraform/agents/cloudwatch-agent.lock.json`; la firma GPG oficial se
+# verifica en CI (`gpg --verify`) porque la instancia no tiene salida a Internet.
+#
+# El agente es observabilidad, NO una dependencia del backend: cualquier fallo se
+# registra y el arranque del servicio continua. La funcion no usa `exit`.
+AGENTE_URI="${agente_uri}"
+AGENTE_SHA="${agente_sha}"
+AGENTE_VERSION="${agente_version}"
+${agente_script}
+
+if [[ "${habilitar_agente}" == "true" ]]; then
+  if instalar_agente_cloudwatch; then
+    log "observabilidad activa antes del primer arranque"
+  else
+    log "WARN: CloudWatch agent no activo; el backend continua"
+  fi
+fi
+
+# Primer (y unico) arranque del backend. `start` es idempotente: si cloud-init se
+# reejecutara con el servicio ya activo, no lo reinicia ni interrumpe peticiones.
+systemctl start "$SERVICIO" || fail "no se pudo arrancar $SERVICIO"
 
 # H09-90: rotacion LOCAL acotada del archivo JSON. La retencion remota de 7 dias
-# del log group NO limita el archivo en disco. `truncate` conserva el inodo que
-# systemd mantiene abierto con `append:` y el agente CloudWatch vuelve a leer
-# desde el inicio; se conserva una unica copia `.1` para diagnostico. Limite por
-# defecto 50 MB + 50 MB de copia = 100 MB maximos sobre un volumen de 15 GB.
+# del log group NO limita el archivo en disco.
+#
+# Diseno (copytruncate): systemd mantiene el descriptor abierto con O_APPEND, por
+# lo que `truncate` conserva el inodo y el backend sigue escribiendo sin reiniciar.
+# La comprobacion es periodica (5 min), asi que el maximo NO es un limite duro: es
+# LIMITE + lo escrito durante un intervalo. Con ~5 KB/s de telemetria JSON esa
+# ventana anade ~1,5 MB, muy por debajo de los 50 MB del umbral.
+#
+# Seguridad:
+#  * El rotador se ejecuta como el usuario del servicio (`nexum`), no como root.
+#    El archivo lo crea este bootstrap con ese dueno, de modo que no existe salto
+#    de privilegio que un compromiso del backend pudiera aprovechar.
+#  * Se rechazan enlaces simbolicos, archivos no regulares y archivos con enlaces
+#    duros adicionales: solo se opera sobre el archivo propio.
+#  * La copia va a un temporal y se publica con `mv` atomico. Si la copia falla o
+#    queda incompleta NO se trunca: se prefiere crecer antes que perder eventos.
+#  * `ProtectSystem=strict` + `ReadWritePaths=/var/log/nexum` + sin capacidades
+#    acotan cualquier desvio del propio script.
+#
+# Perdida conocida: los bytes escritos entre el ultimo bloque leido por `cp` y el
+# `truncate` (milisegundos) no quedan en la copia. Es el compromiso documentado de
+# copytruncate; evitarlo exigiria reabrir el descriptor (reinicio) o un recolector
+# externo. El agente CloudWatch ya entrego esos eventos antes del truncado en la
+# mayoria de los casos (force_flush_interval=5 s).
 ROTADOR="/usr/local/sbin/nexum-rotar-log"
 if install -d -m 0755 /usr/local/sbin \
   && cat > "$ROTADOR" <<'ROT'
 #!/bin/bash
 set -euo pipefail
 ARCHIVO="/var/log/nexum/backend.log"
+COPIA="$ARCHIVO.1"
 LIMITE_BYTES="$${NEXUM_LOG_MAX_BYTES:-52428800}"
 CONSERVAR_COPIA="$${NEXUM_LOG_CONSERVAR_COPIA:-1}"
-[[ -f "$ARCHIVO" ]] || exit 0
+
+# Un enlace simbolico permitiria que el proceso del backend hiciera leer o truncar
+# otra ruta al rotador. Un archivo con enlaces duros adicionales, lo mismo.
+[[ -e "$ARCHIVO" ]] || exit 0
+if [[ -L "$ARCHIVO" || ! -f "$ARCHIVO" ]]; then
+  logger -t nexum-log-rotate "omitido: la ruta no es un archivo regular" 2>/dev/null || true
+  exit 0
+fi
+enlaces="$(stat -c %h "$ARCHIVO" 2>/dev/null || echo 1)"
+[[ "$enlaces" =~ ^[0-9]+$ ]] || enlaces=1
+if (( enlaces > 1 )); then
+  logger -t nexum-log-rotate "omitido: $enlaces enlaces duros" 2>/dev/null || true
+  exit 0
+fi
+
+# Sin escritura no se toca nada y el timer no entra en bucle de fallo.
+if [[ ! -w "$ARCHIVO" ]]; then
+  logger -t nexum-log-rotate "omitido: sin permiso de escritura" 2>/dev/null || true
+  exit 0
+fi
+
 tamano="$(stat -c %s "$ARCHIVO" 2>/dev/null || echo 0)"
 [[ "$tamano" =~ ^[0-9]+$ ]] || exit 0
 if (( tamano <= LIMITE_BYTES )); then
   exit 0
 fi
+
 if [[ "$CONSERVAR_COPIA" == "1" ]]; then
-  cp -f "$ARCHIVO" "$ARCHIVO.1" 2>/dev/null || true
+  temporal="$COPIA.tmp"
+  if ! cp -- "$ARCHIVO" "$temporal" 2>/dev/null; then
+    logger -t nexum-log-rotate "copia fallida; no se trunca" 2>/dev/null || true
+    rm -f "$temporal" 2>/dev/null || true
+    exit 0
+  fi
+  copiado="$(stat -c %s "$temporal" 2>/dev/null || echo 0)"
+  if [[ ! "$copiado" =~ ^[0-9]+$ ]] || (( copiado < tamano )); then
+    logger -t nexum-log-rotate "copia incompleta ($copiado<$tamano); no se trunca" 2>/dev/null || true
+    rm -f "$temporal" 2>/dev/null || true
+    exit 0
+  fi
+  chmod 0640 "$temporal" 2>/dev/null || true
+  if ! mv -f "$temporal" "$COPIA" 2>/dev/null; then
+    logger -t nexum-log-rotate "no se pudo publicar la copia; no se trunca" 2>/dev/null || true
+    rm -f "$temporal" 2>/dev/null || true
+    exit 0
+  fi
 fi
-truncate -s 0 "$ARCHIVO"
+
+# -c: si el archivo desapareciera entre la copia y el truncado, no se crea uno nuevo.
+if ! truncate -c -s 0 "$ARCHIVO" 2>/dev/null; then
+  logger -t nexum-log-rotate "truncado fallido" 2>/dev/null || true
+  exit 0
+fi
 logger -t nexum-log-rotate "rotado backend.log: $tamano bytes" 2>/dev/null || true
 exit 0
 ROT
@@ -242,17 +355,30 @@ then
   cat > /etc/systemd/system/nexum-rotar-log.service <<'UNIT'
 [Unit]
 Description=Rotacion local acotada del log JSON del backend Nexum
+RequiresMountsFor=/var/log/nexum
 
 [Service]
 Type=oneshot
+User=nexum
+Group=nexum
 ExecStart=/usr/local/sbin/nexum-rotar-log
 Nice=19
 IOSchedulingClass=idle
+UMask=0077
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/log/nexum
 NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
 UNIT
   cat > /etc/systemd/system/nexum-rotar-log.timer <<'UNIT'
 [Unit]
@@ -273,38 +399,6 @@ UNIT
   fi
 else
   log "WARN: no se pudo instalar la rotacion local; el backend continua"
-fi
-
-# H09-2/H09-90: recoleccion de /var/log/nexum/backend.log (JSON) hacia el log group.
-#
-# Reproducibilidad: el RPM oficial ARM64 de AL2023 se publica en el bucket de
-# artefactos (Terraform `aws_s3_object`) y se descarga por el gateway endpoint de
-# S3, sin Internet ni NAT. El SHA-256 y la version estan fijados en
-# `infra/terraform/agents/cloudwatch-agent.lock.json`; la firma GPG oficial se
-# verifica en CI (`gpg --verify`) porque la instancia no tiene salida a Internet.
-#
-# El agente es observabilidad, NO una dependencia del backend: cualquier fallo se
-# registra y el arranque del servicio continua. La funcion no usa `exit`.
-AGENTE_URI="${agente_uri}"
-AGENTE_SHA="${agente_sha}"
-AGENTE_VERSION="${agente_version}"
-${agente_script}
-
-if [[ "${habilitar_agente}" == "true" ]]; then
-  if instalar_agente_cloudwatch; then
-    log "observabilidad activa"
-    # El agente hace `tail --lines=0`: empieza al final del archivo. El evento
-    # `startup` del primer arranque ya esta escrito, por lo que se reinicia el
-    # backend UNA vez con el agente activo para que el metric filter lo reciba.
-    # La instancia aun no esta en servicio (health check grace), no hay trafico.
-    if systemctl restart "$SERVICIO"; then
-      log "backend reiniciado para capturar el evento startup"
-    else
-      log "WARN: no se pudo reiniciar el backend tras activar el agente"
-    fi
-  else
-    log "WARN: CloudWatch agent no activo; el backend continua"
-  fi
 fi
 
 # Diagnostico FCM (solo metadatos y estados; nunca valores ni secretos).
