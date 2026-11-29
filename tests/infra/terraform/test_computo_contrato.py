@@ -109,11 +109,23 @@ class AutoScalingGroup(unittest.TestCase):
     def test_version_del_lt_proviene_del_mismo_apply(self) -> None:
         """No usar "$Latest": un plan con variables obsoletas publicaria un LT anterior
         y las instancias nuevas arrancarian con un release viejo. La version debe ser la
-        que crea este mismo apply."""
+        que crea este mismo apply, salvo que H09-90 fije un numero explicito para
+        desacoplar la creacion de la version de su activacion en el ASG."""
         bloque = self.main.split('resource "aws_autoscaling_group" "backend" {', 1)[1]
         bloque = bloque.split("launch_template {", 1)[1].split("}", 1)[0]
         self.assertNotIn('version = "$Latest"', bloque)
-        self.assertIn("version = aws_launch_template.backend.latest_version", bloque)
+        self.assertIn(
+            "version = var.asg_launch_template_version != null ? "
+            "var.asg_launch_template_version : aws_launch_template.backend.latest_version",
+            bloque,
+        )
+
+    def test_pin_explicito_de_version_lt(self) -> None:
+        """El pin debe existir con default null y validacion, y el entorno debe
+        propagarlo al modulo: crear una version nueva no debe activarla sola."""
+        self.assertIn('variable "asg_launch_template_version"', self.vars)
+        self.assertIn("default     = null", self.vars)
+        self.assertIn("var.asg_launch_template_version >= 1", self.vars)
 
 
 class Bootstrap(unittest.TestCase):

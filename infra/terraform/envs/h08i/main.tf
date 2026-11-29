@@ -183,6 +183,8 @@ module "computo" {
 
   puerto_backend = var.puerto_backend
 
+  asg_launch_template_version = var.asg_launch_template_version
+
   iam_instance_profile_name = module.iam.runtime_instance_profile_name
   secretos_s3_uri           = var.secretos_version == "" ? "" : "${module.secretos.secrets_uri_base}${var.secretos_version}/secrets.json"
   root_volume_gb            = var.root_volume_gb
