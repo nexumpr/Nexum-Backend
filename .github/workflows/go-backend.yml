@@ -66,6 +66,12 @@ jobs:
     if: ${{ !cancelled() && (needs.detectar.result != 'success' || needs.detectar.outputs.go == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Atestacion SLSA del binario ARM64. Permisos acotados a este job; el resto
+    # del workflow conserva contents:read y actions:read sin id-token.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -110,6 +116,13 @@ jobs:
           path: dist/
           retention-days: 7
           if-no-files-found: error
+
+      - name: Atestiguar procedencia del binario ARM64 (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/nexum-backend-linux-arm64
+            dist/binario.sha256
 
       - name: go test
         run: go test ./... -count=1 -timeout 240s
@@ -395,6 +408,11 @@ jobs:
     if: ${{ !cancelled() && (needs.detectar.result != 'success' || needs.detectar.outputs.go == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Atestacion SLSA del SBOM. Permisos acotados a este job.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -419,6 +437,11 @@ jobs:
           path: sbom.spdx.json
           retention-days: 7
           if-no-files-found: error
+
+      - name: Atestiguar procedencia del SBOM (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: sbom.spdx.json
 
   sast-semgrep:
     name: SAST Semgrep

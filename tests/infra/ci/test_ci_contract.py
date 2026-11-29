@@ -111,7 +111,11 @@ class DisparadoresYPermisos(unittest.TestCase):
         self.assertNotIn("pull_request_target", self.texto)
         # La unica ampliacion es leer los artefactos del propio run para el gate.
         self.assertNotIn("actions: write", self.texto)
-        self.assertNotIn("id-token: write", self.texto)
+        # La atestacion SLSA exige id-token/attestations, pero SOLO en los jobs
+        # que publican el binario y el SBOM. El bloque global no los concede.
+        cabeza = self.texto.split("jobs:", 1)[0]
+        self.assertNotIn("id-token", cabeza)
+        self.assertNotIn("attestations", cabeza)
 
     def test_sin_secretos_ni_credenciales_cloud(self) -> None:
         for prohibido in (
@@ -185,6 +189,27 @@ class TrabajosObligatorios(unittest.TestCase):
     def test_cobertura_dominio_umbral_80(self) -> None:
         self.assertIn("cobertura_dominio.py coverage.out --umbral 80", self.bloque)
         self.assertIn("-coverpkg=all", self.bloque)
+
+    def test_atestacion_slsa_solo_en_jobs_publicadores(self) -> None:
+        bloques = _bloques_jobs(self.texto)
+        accion = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+        con_oidc = {
+            job
+            for job, lineas in bloques.items()
+            if "id-token: write" in "\n".join(lineas)
+        }
+        self.assertEqual(con_oidc, {"calidad", "cadena-suministro"})
+        for job in con_oidc:
+            texto = "\n".join(bloques[job])
+            self.assertIn("attestations: write", texto, job)
+            self.assertIn(accion, texto, job)
+        self.assertIn("dist/nexum-backend-linux-arm64", "\n".join(bloques["calidad"]))
+        self.assertIn("sbom.spdx.json", "\n".join(bloques["cadena-suministro"]))
+        self.assertIn("Atestiguar procedencia", self.texto)
+        # No se otorga contents:write ni se usa GitHub como fuente de permisos
+        # de despliegue; la atestacion es de cadena de suministro, no de AWS.
+        self.assertNotIn("contents: write", self.texto)
+        self.assertNotIn("configure-aws-credentials", self.texto)
 
     def test_seguridad_sin_exclusiones_y_dependencias(self) -> None:
         self.assertIn("go mod verify", self.bloque)

@@ -74,7 +74,7 @@ class PlanAutomatizacion(unittest.TestCase):
         self.assertEqual(contexto["authentication"]["method"], "manual")
         self.assertEqual(contexto["urls"], ["http://127.0.0.1:8081"])
 
-    def test_limita_duracion_y_usa_usuario_sintetico(self) -> None:
+    def test_limita_duracion_y_usa_usuario_zap_cosmetetico(self) -> None:
         plan = self._plan()
         activo = next(job for job in plan["jobs"] if job["type"] == "activeScan")
         self.assertEqual(activo["parameters"]["user"], "dast-user")
@@ -118,6 +118,21 @@ class Redaccion(unittest.TestCase):
             texto = archivo.read_text(encoding="utf-8")
             self.assertNotIn(token, texto)
             self.assertIn("<REDACTED>", texto)
+
+
+class PreflightYSinToken(unittest.TestCase):
+    def test_preflight_falla_cerrado_si_la_semilla_no_responde(self) -> None:
+        with self.assertRaises(ejecutar_dast.ErrorDast):
+            ejecutar_dast._preflight_loopback("http://127.0.0.1:1")
+
+    def test_verificador_detecta_token_residual(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            salida = Path(temporal)
+            (salida / "reporte.txt").write_text("limpio", encoding="utf-8")
+            ejecutar_dast._verificar_sin_token(salida, "token-sintetico")
+            (salida / "reporte.txt").write_text("contiene token-sintetico", encoding="utf-8")
+            with self.assertRaises(ejecutar_dast.ErrorDast):
+                ejecutar_dast._verificar_sin_token(salida, "token-sintetico")
 
 
 class EvidenciaAutenticada(unittest.TestCase):

@@ -38,7 +38,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import yaml
@@ -132,6 +134,9 @@ def _plan_yaml(
     host = urllib.parse.urlparse(base).hostname or ""
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise ErrorDast(f"objetivo no loopback rechazado: {host}")
+    # La raiz "/" del harness responde 200 (identificador de servicio, sin datos
+    # de negocio): es la semilla del spider y evita el warning que ZAP
+    # convertiria en codigo de salida 2.
     plan = {
         "env": {
             "contexts": [
@@ -140,6 +145,12 @@ def _plan_yaml(
                     "urls": [base],
                     "includePaths": [re.escape(base) + r"/.*"],
                     "excludePaths": [re.escape(base) + r"/metrics"],
+                    # La autenticacion real la aporta ZAP_AUTH_HEADER_VALUE en el
+                    # 100% de las peticiones. El usuario ZAP existe solo porque el
+                    # activeScan lo exige; su verificacion manual registra un
+                    # "Authentication failed" cosmetico que se documenta y no se
+                    # usa como evidencia. La prueba es el 2xx autenticado del
+                    # harness.
                     "authentication": {"method": "manual", "parameters": {}},
                     "users": [{"name": "dast-user", "credentials": {}}],
                 }
@@ -372,6 +383,37 @@ def _redactar_archivo(ruta: Path, token: str) -> None:
     ruta.write_text(limpio, encoding="utf-8")
 
 
+def _preflight_loopback(base: str) -> None:
+    """Comprueba que la semilla del spider responde 200 antes de lanzar ZAP.
+
+    Evita el warning 'status code returned: 404 expected 200' que ZAP convierte
+    en codigo de salida 2 aunque el escaneo haya terminado correctamente.
+    """
+    url = base.rstrip("/") + "/api/v1/health/live"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as respuesta:
+            if respuesta.status != 200:
+                raise ErrorDast(f"la semilla {url} respondio {respuesta.status}, se exige 200")
+            respuesta.read(1024)
+    except (urllib.error.URLError, OSError) as exc:
+        raise ErrorDast(f"preflight del harness fallo en {url}: {exc}") from exc
+
+
+def _verificar_sin_token(directorio: Path, token: str) -> None:
+    """Falla si algun artefacto conserva el token sintetico tras la redaccion."""
+    if not token:
+        return
+    for ruta in directorio.rglob("*"):
+        if not ruta.is_file() or ruta.stat().st_size > 20 * 1024 * 1024:
+            continue
+        try:
+            texto = ruta.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if token in texto:
+            raise ErrorDast(f"el token sintetico permanece en el artefacto {ruta.name}")
+
+
 def ejecutar(args: argparse.Namespace) -> int:
     salida = args.salida.resolve()
     salida.mkdir(parents=True, exist_ok=True)
@@ -386,15 +428,22 @@ def ejecutar(args: argparse.Namespace) -> int:
 
     puerto = _puerto_libre()
     base = f"http://127.0.0.1:{puerto}"
-    token_path = salida / "token-sintetico.txt"
-    ready_path = salida / "harness-ready.json"
+    # El binario, el zap-home y el token viven en un directorio de trabajo fuera
+    # del artefacto: solo la evidencia saneada se publica en CI.
+    if args.trabajo:
+        trabajo = Path(args.trabajo).resolve()
+        trabajo.mkdir(parents=True, exist_ok=True)
+    else:
+        trabajo = Path(tempfile.mkdtemp(prefix="nexum-dast-work-"))
+    token_path = trabajo / "token-sintetico.txt"
+    ready_path = trabajo / "harness-ready.json"
     audit_path = salida / "auditoria-harness.jsonl"
     for ruta in (token_path, ready_path, audit_path):
         if ruta.exists():
             ruta.unlink()
 
-    binario = _compilar_harness(salida)
-    err_log = (salida / "harness.err.log").open("w", encoding="utf-8")
+    binario = _compilar_harness(trabajo)
+    err_log = (trabajo / "harness.err.log").open("w", encoding="utf-8")
     proceso = subprocess.Popen(
         [
             str(binario),
@@ -412,6 +461,7 @@ def ejecutar(args: argparse.Namespace) -> int:
     )
 
     codigo_salida = 0
+    token = ""
     try:
         listo = _esperar_archivo(ready_path)
         url = listo.get("url")
@@ -420,12 +470,13 @@ def ejecutar(args: argparse.Namespace) -> int:
         token = token_path.read_text(encoding="utf-8").strip()
         if not token:
             raise ErrorDast("el harness no escribio el token sintetico")
+        _preflight_loopback(base)
 
         contrato_saneado = _sanear_contrato(salida / "openapi-dast.json", base)
         max_scan = 8 if args.perfil == "completo" else 5
         plan = _plan_yaml(salida, base, contrato_saneado, args.perfil, max_scan, args.zap_puerto or 0)
 
-        home = salida / "zap-home"
+        home = trabajo / "zap-home"
         home.mkdir(parents=True, exist_ok=True)
         _copiar_addons(Path(args.zap_addons).resolve() if args.zap_addons else None, home)
 
@@ -496,6 +547,7 @@ def ejecutar(args: argparse.Namespace) -> int:
             salida / "zap.log",
         ):
             _redactar_archivo(ruta, token)
+        _verificar_sin_token(salida, token)
 
         print(f"DAST_ESTADO={resumen['estado']}")
         print(f"DAST_ZAP_VERSION={zap_version}")
@@ -532,6 +584,21 @@ def ejecutar(args: argparse.Namespace) -> int:
             except subprocess.TimeoutExpired:
                 proceso.kill()
         err_log.close()
+        # El log del harness se conserva como evidencia saneada; el token jamas
+        # se publica ni se deja en el directorio de artefactos.
+        try:
+            original = (trabajo / "harness.err.log").read_text(encoding="utf-8", errors="replace")
+            (salida / "harness.err.log").write_text(original, encoding="utf-8")
+            if token:
+                _redactar_archivo(salida / "harness.err.log", token)
+        except OSError:
+            pass
+        try:
+            token_path.unlink()
+        except OSError:
+            pass
+        if not args.conservar_trabajo and not args.trabajo:
+            shutil.rmtree(trabajo, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -543,6 +610,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--perfil", choices=("rapido", "completo"), default="completo")
     parser.add_argument("--timeout", type=int, default=1500, help="timeout total de ZAP en segundos")
     parser.add_argument("--zap-puerto", type=int, default=0, help="reservado para el proxy de ZAP")
+    parser.add_argument(
+        "--trabajo",
+        type=Path,
+        default=None,
+        help="directorio de trabajo (binario, zap-home, token); por defecto temporal",
+    )
+    parser.add_argument(
+        "--conservar-trabajo",
+        action="store_true",
+        help="conserva el directorio temporal de trabajo para depuracion",
+    )
     parser.add_argument(
         "--instalar-addons",
         action="store_true",

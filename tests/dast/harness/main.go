@@ -367,8 +367,21 @@ func ejecutar() error {
 	router.HandleFunc(http.MethodPost, "/voice/parse",
 		nexumhttp.NewVoiceParseHandler(proveedor, autorizadorSintetico{}, nil, logger).ServeHTTP)
 
+	// El spider de ZAP exige que la URL semilla responda 200. La raiz "/" no es
+	// una operacion del contrato; el harness responde un identificador estable
+	// (nunca datos de negocio) para que el escaneo no registre un warning.
+	handlerInterno := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"service":"nexum-backend-dast","status":"ok"}`))
+			return
+		}
+		router.ServeHTTP(w, r)
+	})
+
 	cadena := middleware.Chain(
-		router,
+		handlerInterno,
 		middleware.TraceMiddleware(),
 		middleware.RequestLogger(middleware.RequestLogOptions{
 			Logger:        logger,

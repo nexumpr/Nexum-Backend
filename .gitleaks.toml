@@ -251,3 +251,15 @@ regexes = [
   '''^\s*UserID: "user-a", IdempotencyKey: "clave-idempotencia-frecuencia-01", Title: "Pagar luz",\s*$''',
   '''^\s*UserID: "user-a", IdempotencyKey: "clave-idempotencia-frecuencia-03", Title: "Ahorro",\s*$''',
 ]
+
+# H09-DAST (2026-11-29): los cinco checksums de release oficial de ZAP y sus
+# add-ons son digests SHA-256 publicados por GitHub, no credenciales. La regla
+# generic-api-key los interpreta como clave/valor. Excepcion acotada al workflow
+# exacto y a las lineas de checksum; otro valor u otro archivo siguen generando
+# hallazgo.
+[[rules.allowlists]]
+description = "Checksums oficiales de ZAP y add-ons en el workflow DAST (digests, no credenciales)"
+condition = "AND"
+paths = ['''^\.github/workflows/dast\.yml$''']
+regexTarget = "line"
+regexes = ['''^\s*(?:ZAP|OPENAPI_ADDON|AUTOMATION_ADDON|COMMONLIB_ADDON|NETWORK_ADDON)_SHA256:\s*'[0-9a-f]{64}'\s*$''']
