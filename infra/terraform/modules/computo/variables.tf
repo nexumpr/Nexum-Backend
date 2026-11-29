@@ -53,6 +53,21 @@ variable "asg_capacidad" {
   }
 }
 
+variable "asg_launch_template_version" {
+  description = <<-EOT
+    Version numerica del Launch Template que el ASG debe usar. null: ultima version
+    creada (comportamiento historico). Se fija a un numero para crear una version
+    nueva del Launch Template sin activarla en el ASG hasta su Gate de refresh.
+  EOT
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.asg_launch_template_version == null || var.asg_launch_template_version >= 1
+    error_message = "asg_launch_template_version debe ser null o una version >= 1."
+  }
+}
+
 variable "subnet_ids" {
   description = "Mapa AZ -> id de subred privada, proveniente de I-010"
   type        = map(string)

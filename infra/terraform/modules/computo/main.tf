@@ -175,7 +175,12 @@ resource "aws_autoscaling_group" "backend" {
     # con variables de release obsoletas no puede hacer que las instancias nuevas
     # arranquen con una version anterior solo por ser la ultima publicada. Si el
     # Launch Template no cambia, la version es estable y el plan no muestra drift.
-    version = aws_launch_template.backend.latest_version
+    #
+    # H09-90: `asg_launch_template_version` desacopla la CREACION de una version
+    # nueva del Launch Template de su ACTIVACION en el ASG. Con un numero explicito
+    # el apply puede publicar la version N+1 sin tocar el ASG (sin refresh implicito
+    # del provider); la activacion se hace en el Gate de instance refresh.
+    version = var.asg_launch_template_version != null ? var.asg_launch_template_version : aws_launch_template.backend.latest_version
   }
 
   # AWS equilibra por zona, pero no garantiza una instancia por AZ si falta

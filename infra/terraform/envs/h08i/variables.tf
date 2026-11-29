@@ -7,6 +7,21 @@ variable "desplegar_aplicacion" {
   default     = false
 }
 
+variable "asg_launch_template_version" {
+  description = <<-EOT
+    Version numerica del Launch Template activa en el ASG. null: ultima version
+    creada. H09-90 la fija al numero vigente para publicar una version nueva del
+    Launch Template sin que el ASG la adopte hasta el Gate de instance refresh.
+  EOT
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.asg_launch_template_version == null || var.asg_launch_template_version >= 1
+    error_message = "asg_launch_template_version debe ser null o una version >= 1."
+  }
+}
+
 variable "entorno" {
   description = "Entorno lógico"
   type        = string
