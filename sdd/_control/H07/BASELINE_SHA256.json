@@ -211,7 +211,7 @@
     "infra/terraform/modules/identidades_publicacion/variables.tf": "54b6cc92561dd8f959867863895d7c16b2cba1b8eee127cc9207f9112521f561",
     "infra/terraform/modules/observabilidad/.terraform.lock.hcl": "9b473840d57815c877d0164604df8ba2e77f59c4f20faa54dc535e6870c7098f",
     "infra/terraform/modules/observabilidad/dimensiones.tftest.hcl": "4ba0ae88abdf2c3b68cf0c8a98f85d61386ef1fa44f7a3f631d0cc61e0d4d5f6",
-    "infra/terraform/modules/observabilidad/main.tf": "d992d4ad961f63936a2f40a3de26032814fe663aa3084dd698653641274aa1c1",
+    "infra/terraform/modules/observabilidad/main.tf": "88e1c6e4bf5eedad44da4e7514ff6a2d7448af0f742a3c3ebaedea42057429bf",
     "infra/terraform/modules/observabilidad/outputs.tf": "a0364c53dfa1c99430b32913e755523a1039d9b1266a4f51261c6058d0929617",
     "infra/terraform/modules/observabilidad/variables.tf": "bef66b05596b3acdc8c5315ab6abd9c786e838d119d53ad42cab4a944eeb25a8",
     "infra/terraform/modules/operacion/main.tf": "63d35bcc8f44e5757b1d44397d8554c355af7225a098195167cde865621919e7",
