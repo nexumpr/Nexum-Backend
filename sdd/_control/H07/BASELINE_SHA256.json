@@ -6,7 +6,7 @@
   "files": {
     ".gitattributes": "320b485dc5480ee7e4bf09ae7456c4ec41b2f50499aa21c96d0ccfad45d1bffc",
     ".github/workflows/cd-backend.yml": "200ada872ed6b359b78a389314c91c282e52ee6a25f8d6fa75b1c07a1881d79a",
-    ".github/workflows/dast.yml": "d210a41bba7d8f853729243d3e6a9af924d5c69bb6107d2833bea6718aabca8c",
+    ".github/workflows/dast.yml": "b18c9b46e5ae4e6ffc66f1e81498cf87d5ce64d255eab1922a6809e6fa39848e",
     ".github/workflows/go-backend.yml": "bab11efdca95ac52056785d32ca33c9a455966656eae74a28b0aa7c1e0f4d6ef",
     ".github/workflows/sdd-validacion.yml": "03c7488721798eb3dbfc0983176fbb7ceea5cc353f4efec76a6e23b62312e982",
     ".gitignore": "6feeccfef1cd45775c0b1929e0375fb09891b522a002e39efb814e0e19cc32d2",
