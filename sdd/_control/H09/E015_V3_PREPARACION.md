@@ -1,0 +1,71 @@
+# E015 — Preparación del aviso 2026-11-v3 (NO activado)
+
+| Campo | Valor |
+|---|---|
+| Estado | **PROPUESTA_PREPARADA_NO_APROBADA** |
+| Archivo | `internal/application/privacy/aviso_2026_11_v3.txt` |
+| Tamaño | **15 251 bytes** |
+| SHA-256 | **`1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538`** |
+| Versión propuesta | `2026-11-v3` |
+| `effectiveAt` propuesto | `2026-12-02T00:00:00Z` (no publicado) |
+| Versión activa | `2026-11-v2`; `VersionAviso` **no se tocó** |
+| Fecha de preparación | 2026-11-28 |
+
+> Este documento no aprueba el aviso ni lo activa. El texto sigue en el archivo de propuesta y el endpoint
+> continúa sirviendo `2026-11-v2`. La publicación requiere el Gate final de la release consolidada.
+
+## 1. Condiciones humanas → evidencia → estado
+
+| # | Condición | Evidencia | Estado |
+|---|---|---|---|
+| a | FCM redactado de forma factual, sin afirmar entrega E2E verificada | El aviso afirma que Nexum usa **Firebase Cloud Messaging (Google)** para entregar push a dispositivos que las habilitan, con token cifrado en reposo y salida de red configurada; añade que la entrega efectiva se verifica en la operación. Evidencia: `rtb-0a9656d3e473a7f4a` (subredes privadas de la aplicación `subnet-07773fedf3b74e518` y `subnet-073a7408c84371c6b`) tiene `0.0.0.0/0 → nat-04d1a1d3ef4fafa25` y el NAT está `available`; el SG del backend permite 443 a FCM/OAuth; el worker y scheduler están en el commit productivo `5bef784`. **Reserva:** no hay streams de CloudWatch (`describe-log-streams` → `[]`) ni prueba E2E; la entrega efectiva es `NOT_VERIFIED`. | **CUMPLIDA_CON_RESERVA** |
+| b | PITR de DynamoDB 35 días y retención de CloudWatch 7 días cuando estén implementados | PITR: lectura del Scrum Master 2026-11-28 `describe-continuous-backups` → `ContinuousBackupsStatus=ENABLED`, `PointInTimeRecoveryStatus=ENABLED`; la API no devuelve días y se documenta la ventana de **35 días por servicio**. IaC `point_in_time_recovery { enabled = true }`. CloudWatch: lectura propia `aws logs describe-log-groups` → `/nexum/h08i/backend`, `Retention=7`, `MetricFilterCount=4`; `describe-log-streams` → `[]`. El aviso afirma ambos valores. | **CUMPLIDA** |
+| c | Eliminación de cuenta y conservación coinciden con E014 (tombstone, PURGED, TTL, backups) | `internal/application/account/purge.go` y `internal/adapters/dynamo/deletion_store.go`: `DELETION_PENDING` inmediato, revocación de sesiones, fases `COLLECT/EXTERNAL/PARTITION/VERIFY/TERMINAL`, `PURGED` solo tras verificación, reintentos y `SLOW_RETRY`. `internal/domain/deletion/keys.go`: retención lógica del tombstone **90 días**. El tombstone conserva la PK `USER#<id>` y el `DELETION#<requestId>`; el aviso ahora dice “identificador interno de la cuenta y el identificador de la solicitud”, sin correo, nombre, tokens ni datos financieros. Pruebas: `TestE014PurgaCompletaTombstone`, `TestE014PurgaParcialRetryNoPurged`, `TestE014VerificacionBloqueaPurged`, `TestE014ReintentosAgotadosSlowRetry`, `TestE014RevocacionEfectivaDosNodos`. PITR 35 d puede conservar datos suprimidos y el aviso lo dice. | **CUMPLIDA** |
+| d | Consentimiento expreso para datos financieros verificado contra E017/registro | `internal/application/identity/register.go` exige `privacy.accepted=true` y escribe `CONSENT#<version>` con `acceptedAt` del servidor; `internal/adapters/dynamo/registration_store.go` persiste `entityType=USER_CONSENT`, `noticeVersion`, `acceptedAt`, `acceptedByServer`. E017 (`consents_write.go`) admite `privacyNotice`, `notifications` y `analytics`, **no** un propósito `financialData`. El aviso ahora declara que el backend **no registra** un consentimiento separado de “datos financieros” y que no se presumirá por silencio. Si la normativa exige una base adicional, queda **PENDIENTE_CONFIRMACION_LEGAL**; no se inventa. | **PENDIENTE** |
+| e | Datos del responsable y domicilio correctos y autorizados para publicación | El texto de la sección 1 **no se modificó**. No se puede verificar por el agente la exactitud o autorización de datos personales; se deja **PENDIENTE_CONFIRMACION_HUMANA**. No se añadió ningún correo nuevo ni datos del SNS. | **PENDIENTE** |
+| f | Contrato Android y consentimientos históricos conservados | No se modificó OpenAPI, `notice.go`, `notice_test.go` (salvo la prueba de no activación), `aviso_2026_11_v2.txt`, E016/E017 ni el historial de consentimientos. `VersionAviso` sigue `2026-11-v2`. El aviso v3 es un archivo de propuesta embebido solo en pruebas. | **CUMPLIDA** |
+| g | Pruebas de contenido, versionado y compatibilidad | `go test ./internal/application/privacy -count=1 -v` → **PASS** (11 pruebas). `aviso_v3_test.go` cubre hash, tamaño, versión, 17 secciones, FCM factual, PITR 35 d, CloudWatch 7 d, E014/PURGED/90 d, consentimiento sin “datos financieros”, `effectiveAt` propuesto y no activación. `notice_test.go` añade la comprobación de que la v2 sigue vigente y con su hash. No se tocó H06/OpenAPI, por lo que no hay paridad contractual que recalcular. | **CUMPLIDA** |
+| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538`**, 15 251 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
+
+## 2. FCM: mecanismo y red verificados, entrega E2E pendiente
+
+La evidencia disponible permite afirmar el mecanismo y la red, pero **no** la entrega de extremo a extremo:
+
+- **Código:** `cmd/server/fcm_oleada4.go`, `cmd/server/main.go` (arranque del outbox) y
+  `cmd/server/scheduler_oleada5.go` existen en el commit productivo `5bef784`.
+- **Red:** la tabla de rutas `rtb-0a9656d3e473a7f4a` de las subredes privadas de la aplicación
+  (`subnet-07773fedf3b74e518`, `subnet-073a7408c84371c6b`) tiene `0.0.0.0/0 → nat-04d1a1d3ef4fafa25` y el
+  NAT está `available`; el SG del backend permite TCP 443 a `0.0.0.0/0` para FCM/OAuth.
+- **No observado:** el log group `/nexum/h08i/backend` no tiene streams (`describe-log-streams` → `[]`) y no
+  se ejecutó un envío real ni una prueba E2E. La entrega efectiva es `NOT_VERIFIED`.
+- **Conclusión:** `FCM_MECANISMO=VERIFICADO`; `FCM_ENTREGA_E2E=NOT_VERIFIED`. El aviso afirma el uso de FCM,
+  el token cifrado y la salida de red, y deja la entrega efectiva a la operación; no dice que esté verificada.
+
+## 3. Texto definitivo no aprobado
+
+El texto íntegro está en `internal/application/privacy/aviso_2026_11_v3.txt` con el SHA indicado. Los cambios
+sustantivos de esta preparación son:
+
+1. **FCM (§4.5 y §7):** Nexum usa Firebase Cloud Messaging (Google) para entregar push a dispositivos que las
+   habilitan, con token cifrado en reposo y salida de red configurada; la entrega efectiva se verifica en la
+   operación. No se afirma una entrega E2E comprobada.
+2. **Conservación (§9 y §13):** PITR de DynamoDB 35 días, CloudWatch 7 días y vencimiento lógico del registro
+   mínimo de eliminación 90 días; se distingue el vencimiento lógico de la eliminación física por TTL.
+3. **Eliminación (§10):** `PURGED` solo tras la verificación de que no quedan datos localizables en la partición,
+   los localizadores de renovación y las colas; reintento si no se puede verificar. El registro mínimo conserva
+   el identificador interno de la cuenta y el identificador de la solicitud, sin correo, nombre, tokens ni datos
+   financieros.
+4. **Consentimiento (§6):** el alta registra la aceptación del aviso con versión y fecha; las decisiones de
+   privacidad/notificaciones/análisis se registran por separado con versión, finalidad, decisión y fecha. El
+   backend no registra un consentimiento separado de “datos financieros”; no se presume por silencio.
+5. **Datos del responsable (§1):** sin cambios; pendiente de confirmación humana.
+
+## 4. Qué falta para activar
+
+1. Aprobación humana del texto y del `effectiveAt` propuesto.
+2. Confirmación legal sobre la base para datos financieros (`PENDIENTE_CONFIRMACION_LEGAL`).
+3. Confirmación humana de los datos del responsable y su domicilio (`PENDIENTE_CONFIRMACION_HUMANA`).
+4. Gate final de la release consolidada; después, cambiar `VersionAviso` y el archivo embebido en `notice.go`.
+5. Publicar la nueva versión y verificar `GET /api/v1/privacy/notices/current` con el `effectiveAt` del bundle.
+
+Sin esos pasos, el aviso v3 **no se publica, no se activa y no se declara aprobado**.
