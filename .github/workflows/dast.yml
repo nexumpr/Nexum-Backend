@@ -13,15 +13,6 @@ name: DAST Backend
 on:
   pull_request:
     branches: [main, 'release/**', 'fix/**', 'feat/**']
-    paths:
-      - 'cmd/**'
-      - 'internal/**'
-      - 'pkg/**'
-      - 'tests/**'
-      - 'herramientas/ejecutar_dast.py'
-      - 'herramientas/requirements.txt'
-      - 'sdd/03-endpoints/openapi/**'
-      - '.github/workflows/dast.yml'
   workflow_dispatch:
 
 permissions:
