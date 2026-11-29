@@ -176,16 +176,19 @@ systemctl restart "$SERVICIO" || fail "no se pudo arrancar $SERVICIO"
 # H09-2: recoleccion de journald hacia el log group existente. El agente oficial
 # soporta journald de forma nativa (logs.logs_collected.journald.collect_list).
 # El stream usa el instance-id para separar ambas EC2. La app ya redacta secretos.
-if [[ "${habilitar_agente}" == "true" ]]; then
+# El agente es observabilidad, NO una dependencia del backend: cualquier fallo se
+# registra y el arranque del servicio continua. Asi una regresion del agente no
+# provoca un reemplazo de instancias ni una caida.
+instalar_agente() {
   log "instalando CloudWatch agent para journald"
   if [[ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]]; then
-    dnf install -y amazon-cloudwatch-agent >/dev/null 2>&1 || fail "no se pudo instalar amazon-cloudwatch-agent"
+    dnf install -y amazon-cloudwatch-agent >/dev/null 2>&1 || return 1
   fi
-  TOKEN="$(curl -fsS -X PUT --max-time 2 -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token || true)"
-  INSTANCE_ID="$(curl -fsS --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id || true)"
-  [[ -n "$INSTANCE_ID" ]] || fail "no se pudo obtener instance-id para el stream de logs"
-  install -d -m 0755 /opt/aws/amazon-cloudwatch-agent/etc
-  cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<JSON
+  TOKEN="$(curl -fsS -X PUT --max-time 2 -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)" || return 1
+  INSTANCE_ID="$(curl -fsS --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)" || return 1
+  [[ -n "$INSTANCE_ID" ]] || return 1
+  install -d -m 0755 /opt/aws/amazon-cloudwatch-agent/etc || return 1
+  cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<JSON || return 1
 {
   "agent": { "metrics_collection_interval": 60, "run_as_user": "root", "usage_data": false },
   "logs": {
@@ -204,11 +207,20 @@ if [[ "${habilitar_agente}" == "true" ]]; then
   }
 }
 JSON
-  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json >/dev/null 2>&1 || fail "configuracion del CloudWatch agent invalida"
-  systemctl enable amazon-cloudwatch-agent >/dev/null 2>&1 || fail "no se pudo habilitar amazon-cloudwatch-agent"
-  systemctl restart amazon-cloudwatch-agent || fail "no se pudo arrancar amazon-cloudwatch-agent"
-  systemctl is-active --quiet amazon-cloudwatch-agent || fail "amazon-cloudwatch-agent no quedo activo"
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json >/dev/null 2>&1 || return 1
+  systemctl enable amazon-cloudwatch-agent >/dev/null 2>&1 || return 1
+  systemctl restart amazon-cloudwatch-agent || return 1
+  systemctl is-active --quiet amazon-cloudwatch-agent || return 1
   log "CloudWatch agent activo: journald $${SERVICIO} -> ${log_group} stream=$INSTANCE_ID"
+  return 0
+}
+
+if [[ "${habilitar_agente}" == "true" ]]; then
+  if instalar_agente; then
+    log "observabilidad activa"
+  else
+    log "WARN: CloudWatch agent no activo; el backend continua"
+  fi
 fi
 
 # Diagnostico FCM (solo metadatos y estados; nunca valores ni secretos).

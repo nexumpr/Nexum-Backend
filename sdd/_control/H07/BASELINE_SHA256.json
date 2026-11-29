@@ -176,7 +176,7 @@
   "infra/terraform/modules/balanceo/variables.tf": "01ad132bf273ff0c0bef1e985d59c0d654f6534115a36a0f367e77219b488eb0",
   "infra/terraform/modules/computo/main.tf": "e0f9e7ee5b2bd36585397426dd92b4e62781d93f4bd70fca6d46f7acb206f4ca",
   "infra/terraform/modules/computo/outputs.tf": "9b3b535c7efe9a62013d2da043e543df18d4059940889500dee997b5165c25b2",
-  "infra/terraform/modules/computo/user-data.sh.tftpl": "90d42d430a22a90151c4e2ff3f363b41f71e4113a440cb4d10d04b11f9fb7acd",
+  "infra/terraform/modules/computo/user-data.sh.tftpl": "1e6e7ab8cf729583e532c1780cc3ae9337f320e40c10db297dc200c9e741fbd4",
   "infra/terraform/modules/computo/variables.tf": "8584be15799beaf31f8ab9fba7b32ac804b0904df85d194c3175ccba4afe9ed0",
   "infra/terraform/modules/dynamodb/main.tf": "617afe6a5905be4afa24a16f65402a899ec4bf1609a3781b79fcd5a708540132",
   "infra/terraform/modules/dynamodb/outputs.tf": "18a63dbc4f9148af380a87309be250f847d7cf2dbdb2a5dac27a9335a359530f",
