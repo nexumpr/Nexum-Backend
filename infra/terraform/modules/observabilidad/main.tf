@@ -9,6 +9,8 @@ terraform {
   }
 }
 
+data "aws_caller_identity" "actual" {}
+
 locals {
   # Dimensiones de ALB/TG derivadas del ARN (sin modificar I-030).
   # LoadBalancer espera `app/<nombre>/<id>`; TargetGroup espera `targetgroup/<nombre>/<id>`.
@@ -20,6 +22,42 @@ locals {
     Entorno  = var.entorno
     Spec     = "I-110-observabilidad-costos"
   }, var.etiquetas)
+
+  # RFC-007: ARN deterministas para evitar el ciclo
+  # KMS(key policy) -> SNS(topic) -> KMS(kms_master_key_id).
+  cuenta_id         = data.aws_caller_identity.actual.account_id
+  topic_name        = "${var.proyecto}-${var.entorno}-alertas"
+  topic_arn         = "arn:aws:sns:${var.region}:${local.cuenta_id}:${local.topic_name}"
+  kms_alias_name    = "alias/${var.proyecto}-${var.entorno}-alertas"
+  kms_habilitado    = var.habilitar_notificaciones && var.habilitar_kms_alertas
+  sns_habilitado    = var.habilitar_notificaciones
+  email_configurado = nonsensitive(length(var.email_alertas) > 0)
+  acciones_alarma   = local.sns_habilitado ? [aws_sns_topic.alertas[0].arn] : []
+  acciones_ok       = local.sns_habilitado ? [aws_sns_topic.alertas[0].arn] : []
+
+  # Widgets solo para metricas que existen en esta cuenta (H09-3).
+  widgets_dependencias = (
+    var.dynamodb_table_name != "" || var.redis_replication_group_id != ""
+    ) ? [{
+      type   = "metric"
+      x      = 12
+      y      = 12
+      width  = 12
+      height = 6
+      properties = {
+        title  = "Dependencias: throttles DynamoDB y conexiones Redis"
+        region = var.region
+        view   = "timeSeries"
+        metrics = concat(
+          var.dynamodb_table_name != "" ? [
+            ["AWS/DynamoDB", "ThrottledRequests", "TableName", var.dynamodb_table_name, { stat = "Sum", label = "DynamoDB throttles" }]
+          ] : [],
+          var.redis_replication_group_id != "" ? [
+            ["AWS/ElastiCache", "CurrConnections", "ReplicationGroupId", var.redis_replication_group_id, { stat = "Maximum", label = "Redis conexiones" }]
+          ] : []
+        )
+      }
+  }] : []
 }
 
 resource "terraform_data" "precondiciones" {
@@ -42,6 +80,14 @@ resource "terraform_data" "precondiciones" {
       condition     = !var.habilitar_alarmas_fcm || var.habilitar_metricas_fcm
       error_message = "Las alarmas FCM exigen habilitar_metricas_fcm=true; de lo contrario apuntarían a métricas inexistentes."
     }
+    precondition {
+      condition     = !var.habilitar_notificaciones || var.habilitar_kms_alertas
+      error_message = "No se admite SNS sin cifrar: habilita la CMK (RFC-007) o deshabilita las notificaciones."
+    }
+    precondition {
+      condition     = var.umbral_latencia_p95_segundos > 0 && var.umbral_ses_bounces >= 1
+      error_message = "Los umbrales de latencia y rebotes SES deben ser positivos."
+    }
   }
 }
 
@@ -49,6 +95,179 @@ resource "aws_cloudwatch_log_group" "backend" {
   name              = "/${var.proyecto}/${var.entorno}/backend"
   retention_in_days = var.retencion_dias
   tags              = local.etiquetas
+}
+
+# --- RFC-007 (APROBADA): notificacion operativa SNS + CMK -------------------
+#
+# Politica de la CMK explicita: no se asume la politica por defecto. CloudWatch
+# solo puede generar la clave de datos para SUS alarmas; SNS solo para ESTE topic.
+# Ambas condiciones fijan cuenta y ARN de origen.
+
+data "aws_iam_policy_document" "kms_alertas" {
+  count = local.kms_habilitado ? 1 : 0
+
+  statement {
+    sid    = "AdministracionDeLaCuenta"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${local.cuenta_id}:root"]
+    }
+
+    actions   = ["kms:*"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "CloudWatchCifraMensajesDeAlarma"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+
+    actions   = ["kms:GenerateDataKey*"]
+    resources = ["*"]
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:cloudwatch:${var.region}:${local.cuenta_id}:alarm:*"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.cuenta_id]
+    }
+  }
+
+  statement {
+    sid    = "SnsUsaLaClaveDelTopic"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["sns.amazonaws.com"]
+    }
+
+    actions   = ["kms:GenerateDataKey*", "kms:Decrypt"]
+    resources = ["*"]
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = [local.topic_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.cuenta_id]
+    }
+  }
+}
+
+resource "aws_kms_key" "alertas" {
+  count = local.kms_habilitado ? 1 : 0
+
+  description             = "CMK de las alarmas CloudWatch y el topic SNS de Nexum (RFC-007)"
+  deletion_window_in_days = 7
+  enable_key_rotation     = true
+  policy                  = data.aws_iam_policy_document.kms_alertas[0].json
+
+  tags = merge(local.etiquetas, {
+    Componente = "alertas"
+  })
+}
+
+resource "aws_kms_alias" "alertas" {
+  count = local.kms_habilitado ? 1 : 0
+
+  name          = local.kms_alias_name
+  target_key_id = aws_kms_key.alertas[0].key_id
+}
+
+resource "aws_sns_topic" "alertas" {
+  count = local.sns_habilitado ? 1 : 0
+
+  name              = local.topic_name
+  kms_master_key_id = local.kms_habilitado ? aws_kms_key.alertas[0].arn : null
+
+  tags = merge(local.etiquetas, {
+    Componente = "alertas"
+  })
+}
+
+data "aws_iam_policy_document" "sns_alertas" {
+  count = local.sns_habilitado ? 1 : 0
+
+  statement {
+    sid    = "PermitirPublicarAlarmasCloudWatch"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+
+    actions   = ["sns:Publish"]
+    resources = [local.topic_arn]
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:cloudwatch:${var.region}:${local.cuenta_id}:alarm:*"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.cuenta_id]
+    }
+  }
+
+  statement {
+    sid    = "AdministracionDeLaCuenta"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${local.cuenta_id}:root"]
+    }
+
+    actions = [
+      "sns:GetTopicAttributes",
+      "sns:SetTopicAttributes",
+      "sns:AddPermission",
+      "sns:RemovePermission",
+      "sns:DeleteTopic",
+      "sns:Subscribe",
+      "sns:Unsubscribe",
+      "sns:ListSubscriptionsByTopic",
+      "sns:Publish",
+    ]
+    resources = [local.topic_arn]
+  }
+}
+
+resource "aws_sns_topic_policy" "alertas" {
+  count = local.sns_habilitado ? 1 : 0
+
+  arn    = aws_sns_topic.alertas[0].arn
+  policy = data.aws_iam_policy_document.sns_alertas[0].json
+}
+
+# La suscripcion por email queda PENDING_CONFIRMATION hasta que el destinatario
+# pulse el enlace de AWS. No se considera entrega verificada por crearla.
+resource "aws_sns_topic_subscription" "email" {
+  count = local.sns_habilitado && local.email_configurado ? 1 : 0
+
+  topic_arn = aws_sns_topic.alertas[0].arn
+  protocol  = "email"
+  endpoint  = var.email_alertas
 }
 
 resource "aws_cloudwatch_log_metric_filter" "errores_5xx" {
@@ -106,6 +325,9 @@ resource "aws_cloudwatch_metric_alarm" "targets_sanos" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_log_metric_filter" "rate_limit_429" {
@@ -133,6 +355,9 @@ resource "aws_cloudwatch_metric_alarm" "errores_5xx" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "auth_401" {
@@ -147,6 +372,9 @@ resource "aws_cloudwatch_metric_alarm" "auth_401" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "readiness_no_200" {
@@ -161,6 +389,9 @@ resource "aws_cloudwatch_metric_alarm" "readiness_no_200" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "rate_limit_429" {
@@ -175,6 +406,9 @@ resource "aws_cloudwatch_metric_alarm" "rate_limit_429" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "redis_conexiones" {
@@ -193,6 +427,9 @@ resource "aws_cloudwatch_metric_alarm" "redis_conexiones" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "dynamodb_throttles" {
@@ -211,6 +448,9 @@ resource "aws_cloudwatch_metric_alarm" "dynamodb_throttles" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "logs_sin_eventos" {
@@ -228,6 +468,9 @@ resource "aws_cloudwatch_metric_alarm" "logs_sin_eventos" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 # --- Observabilidad FCM/scheduler (count=0 por defecto) ---------------------
@@ -376,6 +619,9 @@ resource "aws_cloudwatch_metric_alarm" "fcm_worker_sin_latido" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "scheduler_sin_latido" {
@@ -392,6 +638,9 @@ resource "aws_cloudwatch_metric_alarm" "scheduler_sin_latido" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "fcm_errores_envio" {
@@ -408,6 +657,9 @@ resource "aws_cloudwatch_metric_alarm" "fcm_errores_envio" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "access_denied" {
@@ -424,6 +676,9 @@ resource "aws_cloudwatch_metric_alarm" "access_denied" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "scheduler_lag" {
@@ -440,6 +695,9 @@ resource "aws_cloudwatch_metric_alarm" "scheduler_lag" {
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
 }
 
 resource "aws_cloudwatch_metric_alarm" "arranque_version_inesperada" {
@@ -455,6 +713,50 @@ resource "aws_cloudwatch_metric_alarm" "arranque_version_inesperada" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
+  tags                = local.etiquetas
+
+  alarm_actions = local.acciones_alarma
+  ok_actions    = local.acciones_ok
+}
+
+# A9/A10 (H09-3): metricas nativas REALES, sin depender del pipeline de logs.
+# - TargetResponseTime existe desde el primer dia en el ALB de I-030.
+# - Bounce existe en AWS/SES (cuenta) desde el primer envio de E005/E010.
+# No se crean alarmas para backlog, scheduler ni FCM: no existe metrica emisora
+# hasta que I-110 verifique el pipeline y los heartbeats (count=0 conservado).
+resource "aws_cloudwatch_metric_alarm" "latencia_p95" {
+  alarm_name        = "${var.proyecto}-${var.entorno}-latencia-p95-alta"
+  alarm_description = "p95 de TargetResponseTime por encima del umbral durante 15 min. Runbook: MATRIZ_METRICAS_ALERTAS.md#A9"
+  namespace         = "AWS/ApplicationELB"
+  metric_name       = "TargetResponseTime"
+  dimensions = {
+    LoadBalancer = local.alb_suffix
+    TargetGroup  = local.tg_suffix
+  }
+  extended_statistic  = "p95"
+  period              = 300
+  evaluation_periods  = 3
+  threshold           = var.umbral_latencia_p95_segundos
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.acciones_alarma
+  ok_actions          = local.acciones_ok
+  tags                = local.etiquetas
+}
+
+resource "aws_cloudwatch_metric_alarm" "ses_bounces" {
+  alarm_name          = "${var.proyecto}-${var.entorno}-ses-bounces"
+  alarm_description   = "Rebotes SES por encima del umbral en 15 min (reputacion de envio). Runbook: MATRIZ_METRICAS_ALERTAS.md#A10"
+  namespace           = "AWS/SES"
+  metric_name         = "Bounce"
+  statistic           = "Sum"
+  period              = 900
+  evaluation_periods  = 1
+  threshold           = var.umbral_ses_bounces
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.acciones_alarma
+  ok_actions          = local.acciones_ok
   tags                = local.etiquetas
 }
 
@@ -484,56 +786,75 @@ resource "aws_cloudwatch_dashboard" "observabilidad" {
   dashboard_name = "${var.proyecto}-${var.entorno}-observabilidad"
 
   dashboard_body = jsonencode({
-    widgets = [
-      {
-        type   = "metric"
-        x      = 0
-        y      = 0
-        width  = 12
-        height = 6
-        properties = {
-          title  = "Targets sanos (ALB)"
-          region = var.region
-          view   = "timeSeries"
-          metrics = [
-            ["AWS/ApplicationELB", "HealthyHostCount", "LoadBalancer", local.alb_suffix, "TargetGroup", local.tg_suffix],
-            ["AWS/ApplicationELB", "UnHealthyHostCount", "LoadBalancer", local.alb_suffix, "TargetGroup", local.tg_suffix],
-          ]
-          annotations = {
-            horizontal = [{ label = "mínimo 2", value = 2 }]
+    widgets = concat(
+      [
+        {
+          type   = "metric"
+          x      = 0
+          y      = 0
+          width  = 12
+          height = 6
+          properties = {
+            title  = "Targets sanos (ALB)"
+            region = var.region
+            view   = "timeSeries"
+            metrics = [
+              ["AWS/ApplicationELB", "HealthyHostCount", "LoadBalancer", local.alb_suffix, "TargetGroup", local.tg_suffix],
+              ["AWS/ApplicationELB", "UnHealthyHostCount", "LoadBalancer", local.alb_suffix, "TargetGroup", local.tg_suffix],
+            ]
+            annotations = {
+              horizontal = [{ label = "mínimo 2", value = 2 }]
+            }
           }
-        }
-      },
-      {
-        type   = "metric"
-        x      = 12
-        y      = 0
-        width  = 12
-        height = 6
-        properties = {
-          title  = "Errores y autenticación"
-          region = var.region
-          view   = "timeSeries"
-          metrics = [
-            [local.namespace, "Errores5xx"],
-            [local.namespace, "Auth401"],
-            [local.namespace, "ReadinessNo200"],
-          ]
-          stat = "Sum"
-        }
-      },
-      {
-        type   = "log"
-        x      = 0
-        y      = 6
-        width  = 24
-        height = 6
-        properties = {
-          title  = "Logs backend (sin PII)"
-          region = var.region
-          query  = "SOURCE '${aws_cloudwatch_log_group.backend.name}' | fields @timestamp, severity, route, status, latencyMs, traceId | sort @timestamp desc | limit 50"
-        }
-      },
-    ]
+        },
+        {
+          type   = "metric"
+          x      = 12
+          y      = 0
+          width  = 12
+          height = 6
+          properties = {
+            title  = "Errores y autenticación"
+            region = var.region
+            view   = "timeSeries"
+            metrics = [
+              [local.namespace, "Errores5xx"],
+              [local.namespace, "Auth401"],
+              [local.namespace, "ReadinessNo200"],
+            ]
+            stat = "Sum"
+          }
+        },
+        {
+          type   = "log"
+          x      = 0
+          y      = 6
+          width  = 24
+          height = 6
+          properties = {
+            title  = "Logs backend (sin PII)"
+            region = var.region
+            query  = "SOURCE '${aws_cloudwatch_log_group.backend.name}' | fields @timestamp, severity, route, status, latencyMs, traceId | sort @timestamp desc | limit 50"
+          }
+        },
+        {
+          type   = "metric"
+          x      = 0
+          y      = 12
+          width  = 12
+          height = 6
+          properties = {
+            title  = "Latencia p95 y rebotes SES"
+            region = var.region
+            view   = "timeSeries"
+            metrics = [
+              ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", local.alb_suffix, "TargetGroup", local.tg_suffix, { stat = "p95", label = "p95 latencia" }],
+              ["AWS/SES", "Bounce", { stat = "Sum", label = "Rebotes SES" }],
+            ]
+          }
+        },
+      ],
+      local.widgets_dependencias
+    )
   })
 }

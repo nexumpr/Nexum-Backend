@@ -61,6 +61,17 @@ resource "terraform_data" "invariantes_computo" {
       condition     = var.iam_instance_profile_name != "" && var.iam_instance_profile_name != "PENDIENTE-I-060"
       error_message = "El instance profile real lo define I-060; no se inventa uno."
     }
+
+    precondition {
+      # El agente solo se instala con un pin reproducible. Sin URI/SHA/version
+      # el plan falla en vez de descargar 'latest' de Internet en la instancia.
+      condition = !var.habilitar_cloudwatch_agent || (
+        can(regex("^s3://[a-z0-9.-]+/agents/cloudwatch/.+\\.rpm$", var.agente_cloudwatch_uri)) &&
+        can(regex("^[0-9a-f]{64}$", var.agente_cloudwatch_sha256)) &&
+        can(regex("^[0-9A-Za-z._-]+$", var.agente_cloudwatch_version))
+      )
+      error_message = "Con habilitar_cloudwatch_agent=true se exigen URI S3, SHA-256 de 64 hex y version del pin (cloudwatch-agent.lock.json)."
+    }
   }
 }
 
@@ -116,6 +127,10 @@ resource "aws_launch_template" "backend" {
       servicio         = var.servicio_nombre
       habilitar_agente = var.habilitar_cloudwatch_agent
       log_group        = var.cloudwatch_log_group
+      agente_uri       = var.agente_cloudwatch_uri
+      agente_sha       = var.agente_cloudwatch_sha256
+      agente_version   = var.agente_cloudwatch_version
+      agente_script    = file("${path.module}/instalar-agente-cloudwatch.sh")
     })
   )
 

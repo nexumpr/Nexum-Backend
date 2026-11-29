@@ -191,6 +191,15 @@ module "computo" {
   unidad_s3_uri             = var.unidad_s3_uri
   unidad_sha256             = var.unidad_sha256
   ami_id                    = var.ami_id
+
+  # H09-2: agente CloudWatch reproducible. Deshabilitado por defecto para no
+  # cambiar el plan vigente; al habilitarlo, la precondition de `computo` exige
+  # URI/SHA/version del pin y el objeto debe existir en el bucket.
+  habilitar_cloudwatch_agent = var.habilitar_cloudwatch_agent
+  cloudwatch_log_group       = local.log_group_backend_name
+  agente_cloudwatch_uri      = local.agente_cloudwatch_uri
+  agente_cloudwatch_sha256   = local.agente_cloudwatch_lock.sha256
+  agente_cloudwatch_version  = local.agente_cloudwatch_lock.version
 }
 
 output "asg_name" {
@@ -338,6 +347,13 @@ data "aws_caller_identity" "para_artefactos" {}
 
 locals {
   artefactos_bucket = lower("nexum-${var.entorno}-artefactos-${data.aws_caller_identity.para_artefactos.account_id}")
+
+  # H09-2: pin reproducible del CloudWatch agent. El lock es la unica fuente de
+  # version y SHA; la ruta del RPM llega por tfvars de custodia (fuera de Git).
+  agente_cloudwatch_lock  = jsondecode(file("${path.module}/../../agents/cloudwatch-agent.lock.json"))
+  agente_cloudwatch_clave = "agents/cloudwatch/${local.agente_cloudwatch_lock.version}/amazon-cloudwatch-agent.rpm"
+  agente_cloudwatch_uri   = "s3://${local.artefactos_bucket}/${local.agente_cloudwatch_clave}"
+  agente_cloudwatch_arn   = "arn:aws:s3:::${local.artefactos_bucket}/${local.agente_cloudwatch_clave}"
 }
 
 module "identidades" {
@@ -376,6 +392,11 @@ module "artefactos" {
   # es el operador, no un rol OIDC: por eso la exención es el operador real.
   # El rol `secretos-gestor-iac` sigue existiendo para asumirlo en publicaciones.
   gestor_iac_arn = var.principal_operador_arn
+
+  # H09-2: objeto exacto del RPM del agente. Vacio si el agente esta deshabilitado.
+  agente_cloudwatch_ruta_local    = var.agente_cloudwatch_ruta_local
+  agente_cloudwatch_clave         = local.agente_cloudwatch_clave
+  agente_cloudwatch_sha256_base64 = local.agente_cloudwatch_lock.sha256_base64
 }
 
 module "secretos" {
@@ -431,6 +452,7 @@ module "iam" {
   # del módulo exige objeto exacto y sin '*'. En la fase base (sin cómputo) la
   # lista queda vacía y el rol runtime no obtiene acceso a artefactos todavía.
   artifact_object_arns      = var.iam_artifact_object_arns
+  agent_object_arns         = var.habilitar_cloudwatch_agent ? [local.agente_cloudwatch_arn] : []
   secretos_object_arns      = [module.secretos.secrets_prefix_arn]
   cloudwatch_log_group_arns = local.iam_log_group_arns
 
@@ -526,6 +548,18 @@ module "observabilidad" {
   umbral_auth_401     = 20
   presupuesto_usd     = 1
   habilitar_dashboard = true
+
+  # RFC-007 APROBADA: notificacion operativa. El destinatario real NUNCA esta
+  # en el repositorio: `email_alertas` se inyecta por tfvars de custodia.
+  email_alertas            = var.email_alertas
+  habilitar_notificaciones = var.habilitar_notificaciones_alarmas
+  habilitar_kms_alertas    = var.habilitar_kms_alertas
+
+  # H09-3: alarmas solo sobre metricas que existen en esta cuenta.
+  redis_replication_group_id   = module.redis.replication_group_id
+  dynamodb_table_name          = module.dynamodb.table_name
+  umbral_latencia_p95_segundos = var.umbral_latencia_p95_segundos
+  umbral_ses_bounces           = var.umbral_ses_bounces
 
   # FCM/scheduler: deshabilitado por defecto. Activar solo tras el Gate y con
   # el pipeline de logs verificado; los filtros no crean por sí solos métricas.

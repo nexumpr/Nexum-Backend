@@ -290,6 +290,9 @@ jobs:
       - name: Escaneo DevSecOps de IaC (SG/IAM/S3/state)
         run: python3 herramientas/verificar_iac_devsecops.py --json iac-devsecops.json
 
+      - name: Verificar pin y firma GPG del agente CloudWatch (H09-2)
+        run: python3 herramientas/verificar_agente_cloudwatch.py --json agente-cloudwatch.json
+
       - name: Publicar hallazgos DevSecOps de IaC
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

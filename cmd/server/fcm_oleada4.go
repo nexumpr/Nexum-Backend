@@ -21,6 +21,7 @@ import (
 	dynamoAdapter "github.com/nexumpr/Nexum-Backend/internal/adapters/dynamo"
 	"github.com/nexumpr/Nexum-Backend/internal/application/pushoutbox"
 	"github.com/nexumpr/Nexum-Backend/internal/infrastructure/push"
+	"github.com/nexumpr/Nexum-Backend/pkg/telemetry"
 )
 
 const (
@@ -265,6 +266,7 @@ func iniciarWorkerOutboxOleada4(
 	})
 	ctxWorker, cancelar := context.WithCancel(ctx)
 	go servicio.Run(ctxWorker)
+	go telemetry.Latir(ctxWorker, logger, telemetry.WorkerFCM, telemetry.DefaultLatido)
 
 	logger.InfoContext(ctx, "FCM Oleada 4: worker iniciado",
 		slog.String("modo", modo),

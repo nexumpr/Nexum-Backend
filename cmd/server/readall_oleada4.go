@@ -23,6 +23,7 @@ import (
 	dynamoAdapter "github.com/nexumpr/Nexum-Backend/internal/adapters/dynamo"
 	appNotifications "github.com/nexumpr/Nexum-Backend/internal/application/notifications"
 	cacheinfra "github.com/nexumpr/Nexum-Backend/internal/infrastructure/cache"
+	"github.com/nexumpr/Nexum-Backend/pkg/telemetry"
 )
 
 // iniciarReadAllWorkerOleada4 arranca el worker y devuelve su cierre ordenado.
@@ -63,6 +64,8 @@ func iniciarReadAllWorkerOleada4(ctx context.Context, d *dependenciasOleada4) (f
 		defer close(terminado)
 		worker.Run(hijo)
 	}()
+
+	go telemetry.Latir(hijo, logger, telemetry.WorkerReadAll, telemetry.DefaultLatido)
 
 	var unaVez sync.Once
 	cerrar := func() {

@@ -153,3 +153,31 @@ resource "terraform_data" "invariantes_release_rollback" {
     }
   }
 }
+
+# ---------------------------------------------------------------------------
+# H09-2: el agente CloudWatch exige un paquete publicado y pinneado.
+#
+# Sin esto, activar `habilitar_cloudwatch_agent` con la ruta vacia produciria un
+# LT que intenta descargar un objeto inexistente (fallo no fatal, pero agente
+# inactivo y evidencia de observabilidad enganosa). Falla en el plan.
+# ---------------------------------------------------------------------------
+resource "terraform_data" "invariantes_agente_cloudwatch" {
+  input = "${var.habilitar_cloudwatch_agent}|${var.agente_cloudwatch_ruta_local}|${local.agente_cloudwatch_clave}"
+
+  lifecycle {
+    precondition {
+      condition     = !var.habilitar_cloudwatch_agent || var.agente_cloudwatch_ruta_local != ""
+      error_message = "habilitar_cloudwatch_agent=true exige agente_cloudwatch_ruta_local (RPM en custodia) para publicar el objeto."
+    }
+
+    precondition {
+      condition     = !var.habilitar_cloudwatch_agent ? true : startswith(local.agente_cloudwatch_clave, "agents/cloudwatch/")
+      error_message = "La clave del agente debe estar versionada bajo agents/cloudwatch/."
+    }
+
+    precondition {
+      condition     = !var.habilitar_cloudwatch_agent ? true : (can(regex("^[0-9a-f]{64}$", local.agente_cloudwatch_lock.sha256)) && can(regex("^[0-9A-Za-z._-]+$", local.agente_cloudwatch_lock.version)))
+      error_message = "El lock del agente debe fijar version y SHA-256 validos."
+    }
+  }
+}

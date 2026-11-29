@@ -31,6 +31,8 @@ from pathlib import Path
 
 EXTENSIONES = (".tf", ".tftpl", ".json")
 PATRON_RECURSO = re.compile(r'resource\s+"([^"]+)"\s+"([^"]+)"\s*\{')
+PATRON_DATA = re.compile(r'data\s+"([^"]+)"\s+"([^"]+)"\s*\{')
+PATRON_REF_DOC = re.compile(r"data\.aws_iam_policy_document\.([A-Za-z0-9_-]+)(?:\[[^\]]*\])?\.json")
 PATRON_BUCKET_REF = re.compile(r'bucket\s*=\s*aws_s3_bucket\.([A-Za-z0-9_-]+)')
 PATRON_SSE = re.compile(r'sse_algorithm\s*=\s*"([^"]+)"')
 PATRON_CIDR = re.compile(
@@ -52,6 +54,59 @@ def _sin_comentarios(texto: str) -> str:
     texto = re.sub(r"(?m)^\s*#.*$", "", texto)
     texto = re.sub(r"(?m)^\s*//.*$", "", texto)
     return texto
+
+
+def _rangos_data(texto: str) -> list[tuple[str, str, int, int]]:
+    """Rangos (tipo, nombre, inicio, fin) de bloques `data "..." "..." {}`."""
+    rangos: list[tuple[str, str, int, int]] = []
+    for coincidencia in PATRON_DATA.finditer(texto):
+        inicio = coincidencia.end() - 1
+        profundidad = 0
+        fin = inicio
+        en_cadena = False
+        escape = False
+        for posicion in range(inicio, len(texto)):
+            caracter = texto[posicion]
+            if en_cadena:
+                if escape:
+                    escape = False
+                elif caracter == "\\":
+                    escape = True
+                elif caracter == '"':
+                    en_cadena = False
+            else:
+                if caracter == '"':
+                    en_cadena = True
+                elif caracter == "{":
+                    profundidad += 1
+                elif caracter == "}":
+                    profundidad -= 1
+                    if profundidad == 0:
+                        fin = posicion
+                        break
+        rangos.append((coincidencia.group(1), coincidencia.group(2), inicio, fin))
+    return rangos
+
+
+def _docs_de_kms(texto: str) -> set[str]:
+    """Nombres de policy documents usados como `policy` de una `aws_kms_key`.
+
+    Una key policy de KMS exige `Resource: "*"` porque la clave es el recurso
+    implicito; marcarlo como wildcard seria un falso positivo. Solo se exime el
+    `resources` de esos documentos, nunca sus `actions`.
+    """
+    nombres: set[str] = set()
+    for tipo, _nombre, cuerpo, _posicion in _recursos(texto):
+        if tipo == "aws_kms_key":
+            nombres |= set(PATRON_REF_DOC.findall(cuerpo))
+    return nombres
+
+
+def _en_documento_de_kms(posicion: int, rangos: list[tuple[str, str, int, int]], nombres: set[str]) -> bool:
+    return any(
+        tipo == "aws_iam_policy_document" and nombre in nombres and inicio <= posicion <= fin
+        for tipo, nombre, inicio, fin in rangos
+    )
 
 
 def _recursos(texto: str) -> list[tuple[str, str, str, int]]:
@@ -145,6 +200,8 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
 
     for archivo in archivos:
         texto = _sin_comentarios(archivo.read_text(encoding="utf-8", errors="replace"))
+        rangos_data = _rangos_data(texto)
+        docs_kms = _docs_de_kms(texto)
         for tipo, nombre, cuerpo, posicion in _recursos(texto):
             if tipo == "aws_s3_bucket":
                 buckets.append((nombre, archivo, texto[:posicion].count("\n") + 1))
@@ -167,12 +224,20 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
                     })
         for coincidencia in PATRON_IAM_LISTA.finditer(texto):
             if re.search(r"[\"']\*[\"']", coincidencia.group(2)):
+                if coincidencia.group(1).lower() == "resources" and _en_documento_de_kms(
+                    coincidencia.start(), rangos_data, docs_kms
+                ):
+                    continue
                 hallazgos.append({
                     "regla": "IAM_WILDCARD", "severidad": "HIGH",
                     "archivo": archivo.relative_to(raiz).as_posix(),
                     "linea": texto[:coincidencia.start()].count("\n") + 1,
                 })
         for coincidencia in PATRON_IAM_ESCALAR.finditer(texto):
+            if coincidencia.group(1).lower() == "resource" and _en_documento_de_kms(
+                coincidencia.start(), rangos_data, docs_kms
+            ):
+                continue
             hallazgos.append({
                 "regla": "IAM_WILDCARD", "severidad": "HIGH",
                 "archivo": archivo.relative_to(raiz).as_posix(),

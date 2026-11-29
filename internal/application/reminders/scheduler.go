@@ -48,10 +48,12 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	appNotifications "github.com/nexumpr/Nexum-Backend/internal/application/notifications"
 	"github.com/nexumpr/Nexum-Backend/internal/application/pushoutbox"
+	"github.com/nexumpr/Nexum-Backend/pkg/telemetry"
 )
 
 const (
@@ -213,6 +215,9 @@ type Scheduler struct {
 	store     ScheduleStore
 	productor Producer
 	opciones  Opciones
+
+	mu          sync.Mutex
+	ultimoCiclo time.Time
 }
 
 // NewScheduler construye el scheduler. Sin almacén o sin productor queda inerte:
@@ -255,6 +260,27 @@ func (s *Scheduler) Ciclo(ctx context.Context) ResultadoCiclo {
 	if !s.Disponible() {
 		return resultado
 	}
+	// H09-3: lag de planificacion = retraso real respecto al intervalo esperado.
+	// No es la duracion del ciclo: si el ticker se retrasa (proceso bloqueado o
+	// pausado), este valor crece y la alarma `scheduler-lag` lo detecta.
+	inicio := time.Now()
+	s.mu.Lock()
+	lag := int64(0)
+	if !s.ultimoCiclo.IsZero() {
+		intervalo := s.opciones.Intervalo
+		if intervalo <= 0 {
+			intervalo = DefaultSchedulerInterval
+		}
+		if retraso := inicio.Sub(s.ultimoCiclo) - intervalo; retraso > 0 {
+			lag = int64(retraso.Seconds())
+		}
+	}
+	s.ultimoCiclo = inicio
+	s.mu.Unlock()
+	defer func() {
+		telemetry.NewEventLogger(s.opciones.Logger).SchedulerTick(
+			ctx, lag, resultado.Reclamadas, resultado.Encoladas, resultado.Completadas, resultado.Abandonadas)
+	}()
 	ahora := s.opciones.Ahora().UTC()
 	ocurrencias, err := s.store.Due(ctx, ahora, s.opciones.Lote)
 	if err != nil {
