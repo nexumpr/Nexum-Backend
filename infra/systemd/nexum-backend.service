@@ -11,6 +11,9 @@ Group=nexum
 WorkingDirectory=/opt/nexum
 ExecStart=/opt/nexum/bin/nexum-backend
 EnvironmentFile=-/etc/nexum/backend.env
+# H09-90: APP_ENV=PRODUCTION explicito. Se lee despues de backend.env, de modo que
+# el metadata de sistema sea produccion y no "local" aunque el bundle no lo fije.
+EnvironmentFile=-/etc/nexum/runtime.env
 
 # Cierre controlado: SIGTERM con margen para terminar peticiones en curso.
 KillSignal=SIGTERM
@@ -47,9 +50,10 @@ SystemCallArchitectures=native
 UMask=0027
 ReadWritePaths=/var/log/nexum /var/lib/nexum
 
-# Logs a journal (CloudWatch los recoge desde el agente); sin secretos.
-StandardOutput=journal
-StandardError=journal
+# Logs a archivo JSON (el agente los envia a CloudWatch con campos de primer nivel);
+# sin secretos. `append:` lo soporta systemd >= 240 (AL2023 usa 252).
+StandardOutput=append:/var/log/nexum/backend.log
+StandardError=append:/var/log/nexum/backend.log
 SyslogIdentifier=nexum-backend
 
 [Install]

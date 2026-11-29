@@ -164,6 +164,13 @@ PY
   chmod 0640 "$ENV_FILE" || fail "no se pudo ajustar el modo de $ENV_FILE"
 fi
 
+# H09-90: APP_ENV explicito para que el metadata de sistema sea PRODUCTION. El
+# bundle puede no fijarlo y el backend caia en metadata local (environment=local).
+RUNTIME_ENV="$${DIR_CFG}/runtime.env"
+printf 'APP_ENV=PRODUCTION\n' > "$RUNTIME_ENV" || fail "no se pudo escribir $RUNTIME_ENV"
+chown root:"$USUARIO" "$RUNTIME_ENV" || fail "no se pudo ajustar el propietario de $RUNTIME_ENV"
+chmod 0640 "$RUNTIME_ENV" || fail "no se pudo ajustar el modo de $RUNTIME_ENV"
+
 # Configuracion indispensable: sin ella el backend no puede operar.
 if [[ ! -f "$ENV_FILE" ]]; then
   fail "falta $ENV_FILE (bundle de secretos no suministrado; ver RFC-004)"
@@ -173,7 +180,7 @@ systemctl daemon-reload || fail "daemon-reload fallo"
 systemctl enable "$SERVICIO" >/dev/null 2>&1 || fail "no se pudo habilitar $SERVICIO"
 systemctl restart "$SERVICIO" || fail "no se pudo arrancar $SERVICIO"
 
-# H09-2: recoleccion de journald hacia el log group existente.
+# H09-2/H09-90: recoleccion de /var/log/nexum/backend.log (JSON) hacia el log group.
 #
 # Reproducibilidad: el RPM oficial ARM64 de AL2023 se publica en el bucket de
 # artefactos (Terraform `aws_s3_object`) y se descarga por el gateway endpoint de

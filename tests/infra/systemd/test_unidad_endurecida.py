@@ -93,10 +93,28 @@ class UnidadEndurecida(unittest.TestCase):
 
     def test_environment_file_externo(self) -> None:
         self.assertEqual(self._valor("EnvironmentFile"), "-/etc/nexum/backend.env")
+        # H09-90: runtime.env se lee despues y fija APP_ENV=PRODUCTION.
+        self.assertIn(
+            "EnvironmentFile=-/etc/nexum/runtime.env",
+            self.texto.splitlines(),
+        )
+        self.assertGreater(
+            self.texto.index("EnvironmentFile=-/etc/nexum/runtime.env"),
+            self.texto.index("EnvironmentFile=-/etc/nexum/backend.env"),
+        )
 
-    def test_logs_a_journal(self) -> None:
-        self.assertEqual(self._valor("StandardOutput"), "journal")
-        self.assertEqual(self._valor("StandardError"), "journal")
+    def test_logs_a_archivo_json(self) -> None:
+        self.assertEqual(self._valor("StandardOutput"), "append:/var/log/nexum/backend.log")
+        self.assertEqual(self._valor("StandardError"), "append:/var/log/nexum/backend.log")
+        self.assertNotEqual(self._valor("StandardOutput"), "journal")
+
+    def test_runtime_env_fija_produccion(self) -> None:
+        plantilla = (RAIZ / "infra/terraform/modules/computo/user-data.sh.tftpl").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("APP_ENV=PRODUCTION", plantilla)
+        self.assertIn("runtime.env", plantilla)
+        self.assertIn("RUNTIME_ENV", plantilla)
 
 
 if __name__ == "__main__":

@@ -76,7 +76,10 @@ class InstalacionReproducible(unittest.TestCase):
         self.assertIn("version instalada", self.script)
         self.assertIn("-a fetch-config", self.script)
         self.assertIn("MemoryMax=256M", self.script)
-        self.assertIn("systemd-journald", self.script)
+        self.assertIn('"files"', self.script)
+        self.assertIn('"log_format": "json"', self.script)
+        self.assertIn("/var/log/nexum/backend.log", self.script)
+        self.assertNotIn("systemd-journald", self.script)
 
     def test_reintentos_y_timeouts_acotados(self) -> None:
         self.assertIn("for intento in 1 2 3", self.script)
