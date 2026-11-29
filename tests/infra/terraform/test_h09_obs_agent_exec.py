@@ -210,9 +210,31 @@ class AgenteCloudWatchComportamiento(unittest.TestCase):
         config = json.loads((cajas["agent"] / "etc" / "amazon-cloudwatch-agent.json").read_text(encoding="utf-8"))
         unidad = config["logs"]["logs_collected"]["files"]["collect_list"][0]
         self.assertEqual(unidad["file_path"], "/var/log/nexum/backend.log")
-        self.assertEqual(unidad["log_format"], "json")
+        self.assertNotIn("log_format", unidad)
         self.assertEqual(unidad["log_group_name"], "/nexum/h09/backend")
         self.assertEqual(unidad["log_stream_name"], "i-0123456789abcdef0")
+        # Contraste con el esquema oficial de la version fijada: cualquier clave
+        # fuera de `logsFilesDefinition` haria que fetch-config rechazara todo.
+        permitidas = {
+            "file_path",
+            "log_group_name",
+            "log_stream_name",
+            "log_group_class",
+            "multi_line_start_pattern",
+            "timestamp_format",
+            "timezone",
+            "trim_timestamp",
+            "encoding",
+            "auto_removal",
+            "backpressure_mode",
+            "blacklist",
+            "publish_multi_logs",
+            "retention_in_days",
+            "filters",
+            "service.name",
+            "deployment.environment",
+        }
+        self.assertLessEqual(set(unidad), permitidas)
 
         limites = (cajas["systemd"] / "amazon-cloudwatch-agent.service.d" / "limites.conf").read_text(encoding="utf-8")
         self.assertIn("MemoryMax=256M", limites)
@@ -258,7 +280,7 @@ class AgenteCloudWatchComportamiento(unittest.TestCase):
         self.assertNotIn("journald", config["logs"]["logs_collected"])
         entrada = config["logs"]["logs_collected"]["files"]["collect_list"][0]
         self.assertEqual(entrada["file_path"], "/var/log/nexum/backend.log")
-        self.assertEqual(entrada["log_format"], "json")
+        self.assertNotIn("log_format", entrada)
 
     def test_imds_falla_y_backend_continua(self) -> None:
         base, cajas, rpm, sha = self._base()

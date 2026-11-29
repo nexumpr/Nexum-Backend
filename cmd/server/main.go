@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -290,7 +291,7 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 		defer cerrarScheduler()
 	}
 
-	srv := nexumhttp.NewHTTPServer(cfg, router, logger)
+	srv := nexumhttp.NewHTTPServer(configurarIdentidadRuntime(cfg), router, logger)
 
 	// Start bloquea hasta que el listener falla o se cierra; el canal transporta
 	// el motivo para distinguir un fallo real de un cierre esperado.
@@ -326,6 +327,20 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 	}
 
 	return nil
+}
+
+// configurarIdentidadRuntime sustituye los valores por defecto de `http_request`
+// (`local`/`unknown`) por el entorno y el nodo reales. Sin esto, los logs de
+// peticion no permitian atribuir una instancia ni distinguir produccion, aunque
+// el evento de arranque si lo hiciera.
+func configurarIdentidadRuntime(cfg nexumhttp.ServerConfig) nexumhttp.ServerConfig {
+	if entorno := strings.TrimSpace(os.Getenv("APP_ENV")); entorno != "" {
+		cfg.Environment = entorno
+	}
+	if nodo := strings.TrimSpace(telemetry.NodeID()); nodo != "" {
+		cfg.InstanceID = nodo
+	}
+	return cfg
 }
 
 func main() {

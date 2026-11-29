@@ -77,9 +77,19 @@ class InstalacionReproducible(unittest.TestCase):
         self.assertIn("-a fetch-config", self.script)
         self.assertIn("MemoryMax=256M", self.script)
         self.assertIn('"files"', self.script)
-        self.assertIn('"log_format": "json"', self.script)
         self.assertIn("/var/log/nexum/backend.log", self.script)
         self.assertNotIn("systemd-journald", self.script)
+
+    def test_sin_log_format_fuera_del_esquema_oficial(self) -> None:
+        """`log_format` no existe en el esquema del agente fijado.
+
+        Referencia: translator/config/schema.json de amazon-cloudwatch-agent
+        v1.300075.0; `logsFilesDefinition.collect_list` declara
+        `additionalProperties: false` y no admite `log_format`. El agente publica
+        la linea JSON tal cual, que es lo que leen los metric filters.
+        """
+        self.assertNotIn('"log_format"', self.script)
+        self.assertIn("additionalProperties", self.script)
 
     def test_reintentos_y_timeouts_acotados(self) -> None:
         self.assertIn("for intento in 1 2 3", self.script)

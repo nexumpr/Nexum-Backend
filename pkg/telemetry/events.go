@@ -56,9 +56,18 @@ func NewEventLogger(logger *slog.Logger) *EventLogger {
 	return &EventLogger{logger: logger}
 }
 
-// BuildVersion devuelve la version del binario sin inventarla: usa la informacion
-// embebida por el build (-buildvcs) y, si no esta disponible, NEXUM_BUILD_VERSION.
+// BuildVersion devuelve la version del binario sin inventarla. El orden importa:
+//
+//  1. NEXUM_BUILD_VERSION, que el bootstrap deriva de la ruta S3 del release
+//     publicado (`releases/vX.Y.Z+sha12/...`). Es el unico valor con la forma
+//     exacta que exigen los metric filters (`vX.Y.Z+sha12`); el SHA corto de
+//     `-buildvcs` tiene 7 caracteres y nunca coincidiria con `version_esperada`.
+//  2. Informacion embebida por el build (-buildvcs).
+//  3. `unknown` explicito, nunca vacio.
 func BuildVersion() string {
+	if version := strings.TrimSpace(os.Getenv(claveVersion)); version != "" {
+		return version
+	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		version := strings.TrimSpace(info.Main.Version)
 		if version != "" && version != "(devel)" {
@@ -69,9 +78,6 @@ func BuildVersion() string {
 				return ajuste.Value[:7]
 			}
 		}
-	}
-	if version := strings.TrimSpace(os.Getenv(claveVersion)); version != "" {
-		return version
 	}
 	return versionUnknown
 }

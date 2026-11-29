@@ -164,10 +164,41 @@ PY
   chmod 0640 "$ENV_FILE" || fail "no se pudo ajustar el modo de $ENV_FILE"
 fi
 
-# H09-90: APP_ENV explicito para que el metadata de sistema sea PRODUCTION. El
-# bundle puede no fijarlo y el backend caia en metadata local (environment=local).
+# H09-90: APP_ENV, identidad de nodo y version de release explicitos.
+#
+#  * APP_ENV lo lee `cmd/server` para el metadata de sistema y health exige
+#    REDIS_TLS=true en PRODUCTION (el bundle v3 lo fija). runtime.env se carga
+#    despues de backend.env en la unidad, por lo que este valor prevalece.
+#  * NEXUM_NODE_ID usa el instance-id real de IMDSv2; si no responde, cae al
+#    hostname. Nunca deja el campo vacio.
+#  * NEXUM_BUILD_VERSION se deriva de la ruta S3 del release publicado, que es
+#    el identificador exacto que comparan los metric filters (vX.Y.Z+sha12).
+NODE_ID=""
+if command -v curl >/dev/null 2>&1; then
+  TOKEN_IMDS="$(curl -fsS -X PUT --max-time 2 -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token 2>/dev/null || true)"
+  if [[ -n "$TOKEN_IMDS" ]]; then
+    NODE_ID="$(curl -fsS --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN_IMDS" http://169.254.169.254/latest/meta-data/instance-id 2>/dev/null || true)"
+  fi
+fi
+if [[ ! "$NODE_ID" =~ ^i-[0-9a-f]{8,17}$ ]]; then
+  NODE_ID="$(hostname -s 2>/dev/null || true)"
+fi
+
+VERSION_RELEASE="$(printf '%s' "$BINARIO_URI" | sed -n 's#.*/releases/\([^/]*\)/.*#\1#p')"
+if [[ ! "$VERSION_RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+[0-9a-f]{11,12}$ ]]; then
+  VERSION_RELEASE=""
+fi
+
 RUNTIME_ENV="$${DIR_CFG}/runtime.env"
-printf 'APP_ENV=PRODUCTION\n' > "$RUNTIME_ENV" || fail "no se pudo escribir $RUNTIME_ENV"
+{
+  printf 'APP_ENV=PRODUCTION\n'
+  if [[ -n "$NODE_ID" ]]; then
+    printf 'NEXUM_NODE_ID=%s\n' "$NODE_ID"
+  fi
+  if [[ -n "$VERSION_RELEASE" ]]; then
+    printf 'NEXUM_BUILD_VERSION=%s\n' "$VERSION_RELEASE"
+  fi
+} > "$RUNTIME_ENV" || fail "no se pudo escribir $RUNTIME_ENV"
 chown root:"$USUARIO" "$RUNTIME_ENV" || fail "no se pudo ajustar el propietario de $RUNTIME_ENV"
 chmod 0640 "$RUNTIME_ENV" || fail "no se pudo ajustar el modo de $RUNTIME_ENV"
 
@@ -179,6 +210,70 @@ fi
 systemctl daemon-reload || fail "daemon-reload fallo"
 systemctl enable "$SERVICIO" >/dev/null 2>&1 || fail "no se pudo habilitar $SERVICIO"
 systemctl restart "$SERVICIO" || fail "no se pudo arrancar $SERVICIO"
+
+# H09-90: rotacion LOCAL acotada del archivo JSON. La retencion remota de 7 dias
+# del log group NO limita el archivo en disco. `truncate` conserva el inodo que
+# systemd mantiene abierto con `append:` y el agente CloudWatch vuelve a leer
+# desde el inicio; se conserva una unica copia `.1` para diagnostico. Limite por
+# defecto 50 MB + 50 MB de copia = 100 MB maximos sobre un volumen de 15 GB.
+ROTADOR="/usr/local/sbin/nexum-rotar-log"
+if install -d -m 0755 /usr/local/sbin \
+  && cat > "$ROTADOR" <<'ROT'
+#!/bin/bash
+set -euo pipefail
+ARCHIVO="/var/log/nexum/backend.log"
+LIMITE_BYTES="$${NEXUM_LOG_MAX_BYTES:-52428800}"
+CONSERVAR_COPIA="$${NEXUM_LOG_CONSERVAR_COPIA:-1}"
+[[ -f "$ARCHIVO" ]] || exit 0
+tamano="$(stat -c %s "$ARCHIVO" 2>/dev/null || echo 0)"
+[[ "$tamano" =~ ^[0-9]+$ ]] || exit 0
+if (( tamano <= LIMITE_BYTES )); then
+  exit 0
+fi
+if [[ "$CONSERVAR_COPIA" == "1" ]]; then
+  cp -f "$ARCHIVO" "$ARCHIVO.1" 2>/dev/null || true
+fi
+truncate -s 0 "$ARCHIVO"
+logger -t nexum-log-rotate "rotado backend.log: $tamano bytes" 2>/dev/null || true
+exit 0
+ROT
+then
+  chmod 0755 "$ROTADOR" || true
+  cat > /etc/systemd/system/nexum-rotar-log.service <<'UNIT'
+[Unit]
+Description=Rotacion local acotada del log JSON del backend Nexum
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nexum-rotar-log
+Nice=19
+IOSchedulingClass=idle
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/nexum
+NoNewPrivileges=true
+UNIT
+  cat > /etc/systemd/system/nexum-rotar-log.timer <<'UNIT'
+[Unit]
+Description=Ejecuta la rotacion local del log del backend cada 5 minutos
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if ! systemctl enable --now nexum-rotar-log.timer >/dev/null 2>&1; then
+    log "WARN: rotacion local no activa; el backend continua"
+  fi
+else
+  log "WARN: no se pudo instalar la rotacion local; el backend continua"
+fi
 
 # H09-2/H09-90: recoleccion de /var/log/nexum/backend.log (JSON) hacia el log group.
 #
@@ -198,6 +293,15 @@ ${agente_script}
 if [[ "${habilitar_agente}" == "true" ]]; then
   if instalar_agente_cloudwatch; then
     log "observabilidad activa"
+    # El agente hace `tail --lines=0`: empieza al final del archivo. El evento
+    # `startup` del primer arranque ya esta escrito, por lo que se reinicia el
+    # backend UNA vez con el agente activo para que el metric filter lo reciba.
+    # La instancia aun no esta en servicio (health check grace), no hay trafico.
+    if systemctl restart "$SERVICIO"; then
+      log "backend reiniciado para capturar el evento startup"
+    else
+      log "WARN: no se pudo reiniciar el backend tras activar el agente"
+    fi
   else
     log "WARN: CloudWatch agent no activo; el backend continua"
   fi

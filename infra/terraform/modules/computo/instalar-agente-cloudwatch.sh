@@ -111,8 +111,12 @@ instalar_agente_cloudwatch() {
   fi
 
   # 4. Configuracion: archivo JSON del backend, con campos de primer nivel.
-  #    `log_format: json` permite que los metric filters vean $.status y $.event;
-  #    journald envolvia el JSON en body.MESSAGE y los filtros nunca coincidian.
+  #    El agente publica cada linea TAL CUAL como mensaje del evento; por eso los
+  #    metric filters (`$.event`, `$.status`, `$.build_version`) funcionan sobre
+  #    el JSON del archivo. NO se usa `log_format`: ese campo no existe en el
+  #    esquema oficial de la version fijada
+  #    (translator/config/schema.json v1.300075.0, `additionalProperties: false`)
+  #    y `fetch-config` rechazaria la configuracion completa.
   if ! install -d -m 0755 "$dir_agente/etc"; then
     return 1
   fi
@@ -131,8 +135,7 @@ instalar_agente_cloudwatch() {
           {
             "file_path": "/var/log/nexum/backend.log",
             "log_group_name": "$log_group",
-            "log_stream_name": "$instancia",
-            "log_format": "json"
+            "log_stream_name": "$instancia"
           }
         ]
       }

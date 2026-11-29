@@ -192,3 +192,17 @@ func TestBuildVersionYNodeNoVacios(t *testing.T) {
 		t.Fatal("NodeID vacio")
 	}
 }
+
+func TestBuildVersionPrefiereEntornoExplicito(t *testing.T) {
+	t.Setenv("NEXUM_BUILD_VERSION", "v0.22.1+f70015366c7c")
+	if got := BuildVersion(); got != "v0.22.1+f70015366c7c" {
+		t.Fatalf("BuildVersion=%q, se esperaba el valor explicito del despliegue", got)
+	}
+}
+
+func TestNodeIDPrefiereEntornoExplicito(t *testing.T) {
+	t.Setenv("NEXUM_NODE_ID", "i-0123456789abcdef0")
+	if got := NodeID(); got != "i-0123456789abcdef0" {
+		t.Fatalf("NodeID=%q, se esperaba el instance-id del despliegue", got)
+	}
+}

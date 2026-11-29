@@ -115,6 +115,10 @@ class UnidadEndurecida(unittest.TestCase):
         self.assertIn("APP_ENV=PRODUCTION", plantilla)
         self.assertIn("runtime.env", plantilla)
         self.assertIn("RUNTIME_ENV", plantilla)
+        self.assertIn("NEXUM_NODE_ID", plantilla)
+        self.assertIn("NEXUM_BUILD_VERSION", plantilla)
+        self.assertIn("/latest/meta-data/instance-id", plantilla)
+        self.assertIn("/releases/", plantilla)
 
 
 if __name__ == "__main__":
