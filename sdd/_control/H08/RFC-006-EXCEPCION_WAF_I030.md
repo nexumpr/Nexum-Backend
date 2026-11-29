@@ -7,6 +7,7 @@
 | Spec afectada | `sdd/02-infraestructura/I-030-balanceo-https/` (CloudFront) e I-080 (quality gate IaC) |
 | Origen | Hallazgo **AWS-0011 HIGH** de Trivy 0.76.2 sobre `infra/terraform/modules/balanceo/main.tf` |
 | Estado | **APROBADA (2026-11-08)** — aceptación temporal del riesgo AWS-0011. No autoriza implementar WAF ni desplegar AWS |
+| Control WAF | **DECLARADO_EN_CODIGO — PENDIENTE_APPLY (2026-11-28)** — `modules/waf` + asociación `web_acl_id`; la WebACL no existe en AWS |
 | Autoriza | exceptuar AWS-0011 en el escáner IaC de I-080 mientras se cumplan las condiciones y vigencia de §5–§6 |
 | No autoriza | implementar WAF, modificar I-030, desplegar AWS, cambiar de plan ni gastar |
 
@@ -118,3 +119,37 @@ residual sigue siendo del responsable y no se declara mitigado.
 - **Comprobación automatizada:** `herramientas/verificar_vigencia_rfc006.py` falla si la RFC no está
   APROBADA, si está revocada, si se supera la caducidad, si las fechas RFC/ignore difieren o si existe un
   Gate de despliegue AWS aprobado. CI no puede usar la excepción fuera de su autorización.
+
+## 10. Control implementado en código (2026-11-28) — excepción retirada
+
+**Estado:** `CONTROL_IMPLEMENTADO_PENDIENTE_APPLY`. El WAF existe en Terraform, **no** en AWS.
+
+### 10.1 Qué se declaró
+
+| Elemento | Ubicación | Detalle |
+|---|---|---|
+| Módulo WAF | `infra/terraform/modules/waf/` | WebACL `nexum-h08i-api`, scope `CLOUDFRONT` por defecto, `default_action allow` |
+| Regla de tasa | `rule "rate-limit-ip"` (prioridad 0) | 2 000 peticiones / 5 min por IP; `aggregate_key_type = FORWARDED_IP` + `forwarded_ip_config` sólo en scope REGIONAL |
+| Reglas administradas | prioridades 10 y 20 | `AWSManagedRulesCommonRuleSet` y `AWSManagedRulesKnownBadInputsRuleSet` |
+| Modo inicial | `waf_modo = "count"` | Observa y publica métricas; **no bloquea** hasta Gate de transición |
+| Asociación | `modules/balanceo` → `web_acl_id = var.web_acl_arn` | ARN determinista de `module.waf`; sin ciclo Terraform |
+| Alternativa REGIONAL | `aws_wafv2_web_acl_association.alb` en `envs/h08i` | Para ALB interno, con la limitación de XFF documentada en `WAF_TLS_H09_DECISION.md` §3 |
+| Logging | `habilitar_logging = false` | Ingesta en CloudWatch Logs no presupuestada; si se activa, redacta `authorization` |
+
+### 10.2 Evidencia de la retirada de la excepción
+
+- Escaneo real con Trivy **0.76.2** (la misma versión fijada en CI), sin la entrada AWS-0011:
+  - `trivy config --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml infra/terraform` → **exit 0**.
+  - `trivy config ... infra/terraform/modules` (raíz más estricta) → AWS-0011 **ya no aparece**; sólo quedan
+    AWS-0054 y AWS-0132, que conservan sus excepciones propias.
+- La entrada `AWS-0011` se eliminó de `.trivyignore.yaml`. Las excepciones de AWS-0054 (ALB interno HTTP, D2)
+  y AWS-0132 (SSE-S3) **no** se tocan.
+
+### 10.3 Riesgo residual
+
+El control **no está activo**: mientras no exista un `terraform apply` autorizado, CloudFront sigue sin WAF
+en AWS y el riesgo L7 descrito en §3 permanece. Además, en modo `count` el WAF tampoco bloquea: la
+mitigación efectiva exige la transición a `block` descrita en `WAF_TRANSICION_COUNT_BLOCK.md`.
+
+Esta sección **no** declara AWS-0011 mitigado ni `IAC_SCAN` con control verificado en producción; declara
+que el código ya no omite el control.

@@ -56,11 +56,32 @@ output "cloudfront_domain_name" {
 }
 
 output "cloudfront_certificado" {
-  description = "Certificado en uso y security policy implícita (sin ACM ni dominio propio)"
+  description = "Certificado en uso y security policy efectiva (H09-2: ACM condicionado)"
   value = {
-    certificado_por_defecto = true
-    security_policy         = "TLSv1 (fijada por AWS con certificado por defecto, no configurable)"
-    tls_app_hasta_alb       = false
+    certificado_por_defecto = var.certificado_acm_arn == ""
+    certificado_acm_arn     = var.certificado_acm_arn == "" ? null : var.certificado_acm_arn
+    dominios_alternativos   = var.dominios_alternativos
+    minimum_protocol_version = (
+      var.certificado_acm_arn == "" ? "TLSv1 (fijada por AWS con certificado por defecto, no configurable)" : var.minimum_protocol_version
+    )
+    hsts              = var.habilitar_hsts
+    tls_app_hasta_alb = false
+  }
+}
+
+output "waf" {
+  description = "WebACL asociada a la distribución (vacío si no se informó)"
+  value = {
+    web_acl_arn = var.web_acl_arn
+    asociado    = var.web_acl_arn != ""
+  }
+}
+
+output "proteccion_borrado" {
+  description = "Deletion protection del ALB y su efecto en el teardown"
+  value = {
+    alb_habilitada = var.proteccion_borrado_alb
+    efecto_destroy = var.proteccion_borrado_alb ? "requiere desactivar con apply autorizado antes de destroy" : "destroy directo permitido"
   }
 }
 

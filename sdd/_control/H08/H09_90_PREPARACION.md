@@ -25,18 +25,20 @@
 - **Alternativa sin CMK:** notificación por email de AWS Budgets solo para coste; **no** sustituye alertas operativas de incidentes.
 - **Gate requerido:** `APRUEBO_RFC_007_NOTIFICACION_OPERATIVA`.
 
-## 3. WAF y TLS — decisión pendiente antes del 2026-12-02
+## 3. WAF y TLS — decisión y estado (actualizado 2026-11-28)
 
 ### WAF
-- `RFC-006` está **APROBADA** y vence el **2026-12-02** o en el Gate de despliegue AWS, lo que ocurra primero. La excepción **no** es un control implementado.
-- CloudFront no tiene WebACL (`WebACLId` vacío) y no hay `wafv2` en Terraform.
-- **Propuesta:** WebACL `CLOUDFRONT` con reglas administradas básicas (p. ej. `AWSManagedRulesCommonRuleSet`) en modo **Count** inicial, límite de tasa y métricas; pasar a Block tras revisar falsos positivos. Coste orientativo: ~5 USD/ACL/mes + ~1 USD/regla/mes + solicitudes; **no verificado** contra la cuenta Free.
+- `RFC-006` está **APROBADA**; su excepción HIGH caducaba el **2026-12-02** o en el Gate de despliegue AWS, lo que ocurriera primero.
+- **Actualización 2026-11-28:** el WAF ya está **declarado en Terraform** (`infra/terraform/modules/waf` + `web_acl_id` en `modules/balanceo`): scope `CLOUDFRONT` por defecto (provider alias de `us-east-1`), `AWSManagedRulesCommonRuleSet`, `AWSManagedRulesKnownBadInputsRuleSet` y rate-based por IP en modo **`count`**; `REGIONAL` sobre el ALB queda soportado como alternativa. **No está aplicado**: las lecturas `wafv2 list-web-acls` (ambos scopes) devuelven **`[]`**, `WebACLId` sigue vacío y no existe ninguna WebACL real.
+- La excepción `AWS-0011` **se retiró** de `.trivyignore.yaml` tras comprobar con Trivy 0.76.2 que el escaneo real pasa sin ella. RFC-006 §10 lo registra como `CONTROL_IMPLEMENTADO_PENDIENTE_APPLY` y el riesgo residual sigue abierto hasta el apply.
+- Coste **documentado** en `https://aws.amazon.com/waf/pricing/` (no verificado contra la cuenta): 5.00 USD/ACL/mes + 1.00 USD/regla/mes × 3 reglas = **8.00 USD/mes**; ≈**1.0667 USD** hasta 2026-12-02. Logging deshabilitado (0 USD); métricas CloudWatch `WAF_METRICS_COST = NOT_VERIFIED`. Encaje en H09-90 con holgura de ≈0.0333 USD/día.
+- Transición segura a `block` y rollback: `WAF_TRANSICION_COUNT_BLOCK.md`. Decisión completa con evidencia AWS: `WAF_TLS_H09_DECISION.md`.
 - **No migrar** CloudFront a flat-rate Free: no admite VPC Origins y Nexum depende de ellos.
-- Si WAF no es elegible en el plan Free, la alternativa real es renovar RFC-006 con controles compensatorios (origen privado, SG por prefijo, rate limiting de aplicación, headers) y **no** declarar WAF implementado.
 
 ### TLS
 - CloudFront con certificado por defecto impone **TLSv1** (`MinimumProtocolVersion=TLSv1`, verificado). No se puede forzar TLS1.2 con ese certificado.
-- Opciones legítimas: dominio propio bajo control + certificado ACM en `us-east-1` + `MinimumProtocolVersion=TLSv1.2_2021`. Requiere DNS y no cambia la URL Android sin RFC.
+- **Actualización 2026-11-28 (lecturas verificadas):** `wafv2 list-web-acls` (CLOUDFRONT y REGIONAL) devuelve **`[]`**; `acm list-certificates` us-east-1 **`[]`**; `route53 list-hosted-zones` **`[]`**; CloudFront confirma `MinTLS=TLSv1`, certificado por defecto, 0 alias y `WebACLId=""`. No hay dominio ni zona DNS: **TLS 1.2 queda NO VIABLE EN ESTA CUENTA** (exigiría comprar un dominio, prohibido). El código ACM condicionado se conserva **dormido** y no se presenta como solución.
+- HSTS pasa a **declararse en el borde** con la política administrada `Managed-SecurityHeadersPolicy` (gratuita), pendiente de apply.
 - Mientras no exista dominio/certificado, se mantienen HSTS y headers de seguridad; **no se otorgan puntos** por TLS moderno.
 
 ## 4. Gobierno GitHub — propuesta (no aplicada)

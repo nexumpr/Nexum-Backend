@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Vigencia automatizada de la excepción AWS-0011 (RFC-006, I-080).
+"""Vigencia de la excepción AWS-0011 / control WAF (RFC-006, I-080).
 
-Impide que la excepción del escáner IaC siga activa cuando:
+Dos estados posibles, ambos verificables sin AWS:
 
-- la RFC-006 no está en estado APROBADA o figura revocada/sin efecto;
-- la fecha actual supera la caducidad declarada (2026-12-02 por defecto);
-- la caducidad de la RFC y la de `.trivyignore.yaml` no coinciden;
-- existe un Gate de despliegue AWS aprobado, que obliga a reevaluar la excepción;
-- `.trivyignore.yaml` no contiene la entrada exacta `AWS-0011` para
-  `modules/balanceo/main.tf` o le falta `expired_at`.
+1. **Excepción activa**: `.trivyignore.yaml` contiene `AWS-0011` para
+   `modules/balanceo/main.tf`. Entonces se exige que la RFC-006 siga APROBADA, que
+   las caducidades coincidan, que no haya vencido y que no exista un Gate de
+   despliegue AWS aprobado.
+2. **Control implementado**: el WAF está declarado en `modules/waf` y la
+   distribución lo referencia por `web_acl_id`. En ese caso **no** se admite la
+   excepción (sería una omisión silenciosa) y no se aplican comprobaciones de
+   caducidad.
+
+Si no hay excepción y tampoco control implementado, falla: no se puede eliminar
+la excepción sin poner el control en código.
 
 No consulta AWS ni modifica nada. Código de salida 1 si procede bloquear.
 """
@@ -24,6 +29,9 @@ from pathlib import Path
 RFC_REL = "sdd/_control/H08/RFC-006-EXCEPCION_WAF_I030.md"
 IGNORE_REL = ".trivyignore.yaml"
 GATE_GLOB = "GATE_DESPLIEGUE_AWS*.md"
+WAF_REL = "infra/terraform/modules/waf/main.tf"
+BALANCEO_REL = "infra/terraform/modules/balanceo/main.tf"
+MARCADOR_CONTROL = "CONTROL_IMPLEMENTADO_PENDIENTE_APPLY"
 PATRON_CADUCIDAD_RFC = re.compile(r"Caduca el \*\*(\d{4}-\d{2}-\d{2})\*\*")
 PATRON_EXPIRED_AT = re.compile(r"expired_at:\s*(\d{4}-\d{2}-\d{2})")
 MARCADORES_GATE_APROBADO = ("APRUEBO_DESPLIEGUE", "APROBADO_PARA_DESPLIEGUE", "MERGED", "APPLIED")
@@ -49,6 +57,17 @@ def _bloque_aws0011(ignore: str) -> str | None:
     return None
 
 
+def control_implementado(raiz: Path, texto_rfc: str) -> bool:
+    """El control cuenta como declarado sólo si hay código real, no una frase."""
+    modulo = raiz / WAF_REL
+    balanceo = raiz / BALANCEO_REL
+    if MARCADOR_CONTROL not in texto_rfc or not modulo.is_file() or not balanceo.is_file():
+        return False
+    codigo = modulo.read_text(encoding="utf-8", errors="replace")
+    distribucion = balanceo.read_text(encoding="utf-8", errors="replace")
+    return "aws_wafv2_web_acl" in codigo and "web_acl_id" in distribucion
+
+
 def validar(raiz: Path, hoy: dt.date) -> list[str]:
     problemas: list[str] = []
     rfc = raiz / RFC_REL
@@ -67,6 +86,17 @@ def validar(raiz: Path, hoy: dt.date) -> list[str]:
         if marca in texto_rfc:
             problemas.append(f"RFC006_REVOCADA_O_SIN_EFECTO ({marca})")
 
+    bloque = _bloque_aws0011(texto_ignore)
+    implementado = control_implementado(raiz, texto_rfc)
+
+    if implementado:
+        if bloque is not None:
+            problemas.append("AWS0011_EXCEPCION_RESIDUAL_CON_CONTROL_IMPLEMENTADO")
+        return problemas
+
+    if bloque is None:
+        return problemas + ["IGNORE_SIN_AWS0011_CONTROL_NO_IMPLEMENTADO"]
+
     caducidad_rfc = _fecha(texto_rfc, PATRON_CADUCIDAD_RFC)
     caducidad_ignore = _fecha(texto_ignore, PATRON_EXPIRED_AT)
     if caducidad_rfc is None:
@@ -79,16 +109,12 @@ def validar(raiz: Path, hoy: dt.date) -> list[str]:
     if caducidad and hoy > caducidad:
         problemas.append(f"RFC006_CADUCADA caducidad={caducidad} hoy={hoy}")
 
-    bloque = _bloque_aws0011(texto_ignore)
-    if bloque is None:
-        problemas.append("IGNORE_SIN_AWS0011")
-    else:
-        if "modules/balanceo/main.tf" not in bloque:
-            problemas.append("AWS0011_RUTA_NO_AUTORIZADA")
-        if "RFC-006" not in bloque:
-            problemas.append("AWS0011_SIN_REFERENCIA_RFC006")
-        if "expired_at:" not in bloque:
-            problemas.append("AWS0011_SIN_EXPIRED_AT")
+    if "modules/balanceo/main.tf" not in bloque:
+        problemas.append("AWS0011_RUTA_NO_AUTORIZADA")
+    if "RFC-006" not in bloque:
+        problemas.append("AWS0011_SIN_REFERENCIA_RFC006")
+    if "expired_at:" not in bloque:
+        problemas.append("AWS0011_SIN_EXPIRED_AT")
 
     for gate in sorted((raiz / "sdd" / "_control" / "H08").glob(GATE_GLOB)):
         contenido = gate.read_text(encoding="utf-8", errors="replace")
@@ -98,7 +124,7 @@ def validar(raiz: Path, hoy: dt.date) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="Vigencia de la excepción RFC-006 (I-080)")
+    parser = argparse.ArgumentParser(description="Vigencia de la excepción RFC-006 / control WAF (I-080)")
     parser.add_argument("--raiz", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--fecha", type=str, default=None, help="fecha de referencia YYYY-MM-DD (pruebas)")
     args = parser.parse_args(argv)
@@ -113,7 +139,11 @@ def main(argv: list[str]) -> int:
         for problema in problemas:
             print(" -", problema)
         return 1
-    print(f"RFC006_VIGENCIA_PASS: excepcion AWS-0011 vigente y aprobada (referencia {hoy})")
+    rfc = (args.raiz.resolve() / RFC_REL).read_text(encoding="utf-8")
+    if control_implementado(args.raiz.resolve(), rfc):
+        print(f"RFC006_VIGENCIA_PASS: WAF declarado en código y sin excepción residual (referencia {hoy})")
+    else:
+        print(f"RFC006_VIGENCIA_PASS: excepcion AWS-0011 vigente y aprobada (referencia {hoy})")
     return 0
 
 

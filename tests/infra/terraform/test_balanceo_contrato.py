@@ -67,6 +67,24 @@ def bloque(texto: str, cabecera: str) -> str:
     raise AssertionError(f"bloque {cabecera!r} sin cierre")
 
 
+def bloques(texto: str, cabecera: str) -> list[str]:
+    """Interiores de todos los bloques que empiezan por `cabecera` (admite `dynamic`)."""
+    limpio = _sin_comentarios(texto)
+    encontrados = []
+    for coincidencia in re.finditer(re.escape(cabecera) + r'"?\s*\{', limpio):
+        apertura = limpio.index("{", coincidencia.end() - 1)
+        nivel = 0
+        for pos in range(apertura, len(limpio)):
+            if limpio[pos] == "{":
+                nivel += 1
+            elif limpio[pos] == "}":
+                nivel -= 1
+                if nivel == 0:
+                    encontrados.append(limpio[apertura + 1 : pos])
+                    break
+    return encontrados
+
+
 def atributos(cuerpo: str) -> dict[str, str]:
     """Atributos de primer nivel de un bloque, como `clave -> valor`."""
     resultado, nivel, buffer = {}, 0, ""
@@ -255,8 +273,13 @@ class CloudFront(unittest.TestCase):
         distribucion = self.recursos[("aws_cloudfront_distribution", "api")]
         cache = atributos(bloque(distribucion, "default_cache_behavior"))
         self.assertEqual(cache.get("viewer_protocol_policy"), '"redirect-to-https"')
-        certificado = atributos(bloque(distribucion, "viewer_certificate"))
-        self.assertEqual(certificado.get("cloudfront_default_certificate"), "true")
+        # H09-2: el certificado por defecto vive en un bloque dinámico; se exige
+        # que la rama activa (sin ACM) sea la del certificado de CloudFront.
+        ramas = bloques(distribucion, 'dynamic "viewer_certificate"')
+        self.assertEqual(len(ramas), 2)
+        por_defecto = [rama for rama in ramas if "cloudfront_default_certificate" in rama]
+        self.assertEqual(len(por_defecto), 1)
+        self.assertIn('var.certificado_acm_arn == "" ? [1] : []', por_defecto[0])
         self.assertEqual(atributos(distribucion).get("enabled"), "true")
         self.assertNotIn('viewer_protocol_policy = "allow-all"', self.main)
 
@@ -276,22 +299,34 @@ class CloudFront(unittest.TestCase):
             self.assertIn(f'"{metodo}"', permitidos)
         self.assertNotIn("allowed_methods = [\"GET\", \"HEAD\"]", cache)
 
-    def test_sin_acm_sin_route53_sin_listener_443(self) -> None:
+    def test_sin_acm_activo_sin_route53_sin_listener_443(self) -> None:
         tipos = {tipo for tipo, _ in self.recursos}
         for prohibido in ("aws_acm_certificate", "aws_certificatemanager_certificate"):
             self.assertNotIn(prohibido, tipos)
         self.assertNotIn("route53", self.main.lower())
-        self.assertNotIn("minimum_protocol_version", self.main)
-        self.assertNotIn("acm_certificate_arn", self.main)
+        # El listener del ALB sigue siendo HTTP en `var.puerto_alb` (80 por validación).
+        listener = atributos(self.recursos[("aws_lb_listener", "http_privado")])
+        self.assertEqual(listener.get("port"), "var.puerto_alb")
+        self.assertEqual(listener.get("protocol"), '"HTTP"')
+        # H09-2: ACM existe sólo como rama condicionada y desactivada por defecto.
+        self.assertIn('var.certificado_acm_arn == "" ? [] : [1]', self.main)
+        self.assertIn('var.certificado_acm_arn == "" ? [1] : []', self.main)
 
     def test_certificado_por_defecto_sin_sobreafirmar_tls(self) -> None:
         """AWS fija TLSv1 con el certificado por defecto: no se puede prometer TLS 1.2."""
         self.assertIn("TLSv1 (fijada por AWS con certificado por defecto, no configurable)", self.outs)
-        self.assertIn("tls_app_hasta_alb       = false", self.outs)
+        self.assertRegex(self.outs, r"tls_app_hasta_alb\s*=\s*false")
+        self.assertIn('certificado_por_defecto = var.certificado_acm_arn == ""', self.outs)
 
-    def test_sin_waf_ni_logging_de_pago(self) -> None:
-        self.assertNotIn("web_acl_id", self.main)
-        self.assertNotIn("logging_config", self.main)
+    def test_waf_declarado_y_logging_opt_in(self) -> None:
+        """H09-2: el WAF se asocia por ARN; el logging de pago sigue desactivado."""
+        distribucion = self.recursos[("aws_cloudfront_distribution", "api")]
+        self.assertEqual(atributos(distribucion).get("web_acl_id"), "var.web_acl_arn")
+        modulos = RAIZ / "infra" / "terraform" / "modules"
+        waf_main = _leer(modulos / "waf" / "main.tf")
+        self.assertIn("var.habilitar_logging", waf_main)
+        self.assertRegex(_leer(modulos / "waf" / "variables.tf"), r'variable "habilitar_logging"[\s\S]*?default\s*=\s*false')
+        self.assertRegex(_leer(ENV / "variables.tf"), r'variable "waf_logging_habilitado"[\s\S]*?default\s*=\s*false')
 
     def test_price_class_barata_por_defecto(self) -> None:
         self.assertIn('default     = "PriceClass_100"', self.vars)
@@ -371,7 +406,6 @@ class ComposicionDelEntorno(unittest.TestCase):
             "aws_certificatemanager_certificate",
             "aws_route53_zone",
             "aws_route53_record",
-            "aws_wafv2_web_acl",
             "aws_nat_gateway",
             "aws_eip",
         ):

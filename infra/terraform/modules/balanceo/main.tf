@@ -39,6 +39,9 @@ resource "terraform_data" "validacion_balanceo" {
     sg_alb     = var.sg_alb_id
     sg_backend = var.sg_backend_id
     health     = var.health_check_path
+    waf        = var.web_acl_arn
+    acm        = var.certificado_acm_arn
+    alias      = var.dominios_alternativos
   }
 
   lifecycle {
@@ -61,6 +64,35 @@ resource "terraform_data" "validacion_balanceo" {
       condition     = !endswith(var.health_check_path, "/ready")
       error_message = "El health check del target group no puede usar /ready: devuelve 503 por diseño hasta I-040/I-050."
     }
+
+    # H09-2 — WAF: el ARN es opcional, pero si se informa debe ser una WebACL.
+    precondition {
+      condition     = var.web_acl_arn == "" || can(regex("^arn:aws[a-z-]*:wafv2:[a-z0-9-]+:[0-9]{12}:(global|regional)/webacl/.+$", var.web_acl_arn))
+      error_message = "web_acl_arn debe ser el ARN de una WebACL de WAFv2 o quedar vacío."
+    }
+
+    # H09-2 — TLS: CloudFront sólo acepta certificados ACM de us-east-1 y exige
+    # que cubran todos los alias. Sin certificado no se admiten alias y el mínimo
+    # de TLS queda en el del certificado por defecto (TLSv1).
+    precondition {
+      condition     = var.certificado_acm_arn != "" || length(var.dominios_alternativos) == 0
+      error_message = "Sin certificado ACM no se pueden declarar alias: una distribución con alias exige certificado propio."
+    }
+
+    precondition {
+      condition     = var.certificado_acm_arn == "" || can(regex("^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/.+$", var.certificado_acm_arn))
+      error_message = "El certificado de CloudFront debe ser un ACM de us-east-1."
+    }
+
+    precondition {
+      condition     = var.certificado_acm_arn == "" || length(var.dominios_alternativos) > 0
+      error_message = "Un certificado ACM sin alias no aporta nada: declare los dominios que cubre."
+    }
+
+    precondition {
+      condition     = contains(["TLSv1.2_2021", "TLSv1.2_2019", "TLSv1.2_2018"], var.minimum_protocol_version)
+      error_message = "minimum_protocol_version debe ser TLSv1.2_2021 (recomendado), TLSv1.2_2019 o TLSv1.2_2018."
+    }
   }
 }
 
@@ -76,7 +108,20 @@ resource "aws_lb" "principal" {
   enable_http2               = true
   drop_invalid_header_fields = true
   idle_timeout               = 60
-  enable_deletion_protection = false # teardown del plan Free requiere poder destruir; destroy exige Gate
+
+  # Defensa en profundidad y trazabilidad del atributo (H09-2):
+  #  - `desync_mitigation_mode = defensive` rechaza peticiones ambiguas que
+  #    habilitan smuggling/desincronización entre ALB y backend.
+  #  - `xff_header_processing_mode = append` fija el comportamiento verificado
+  #    (CloudFront envía su XFF y el ALB lo conserva); no se cambia la IP que ve
+  #    el backend.
+  desync_mitigation_mode     = "defensive"
+  xff_header_processing_mode = "append"
+
+  # H09-2: activa por defecto (coste 0). Un `terraform destroy` deja de ser
+  # suficiente por sí solo: primero hay que poner `-var alb_proteccion_borrado=false`
+  # y aplicar con Gate. Ver RUNBOOK_IAC.md y WAF_TLS_H09_DECISION.md §5.
+  enable_deletion_protection = var.proteccion_borrado_alb
 
   tags = merge(
     {
@@ -185,12 +230,29 @@ data "aws_cloudfront_origin_request_policy" "api" {
   name = "Managed-AllViewer"
 }
 
+# H09-2: política administrada de AWS con HSTS y cabeceras de seguridad. Es
+# gratuita (las response headers policies no se facturan) y no depende de dominio
+# propio: aplica al dominio `*.cloudfront.net` que ya consume Android.
+data "aws_cloudfront_response_headers_policy" "seguridad" {
+  count = var.habilitar_hsts ? 1 : 0
+  name  = "Managed-SecurityHeadersPolicy"
+}
+
 resource "aws_cloudfront_distribution" "api" {
   enabled         = true
   is_ipv6_enabled = var.ipv6_habilitado
   comment         = "Nexum-Backend API - I-030 (D2: CloudFront HTTPS + ALB interno)"
   price_class     = var.cloudfront_price_class
   http_version    = "http2"
+
+  # H09-2: alias opcionales. Sin certificado ACM válido quedan vacíos y la
+  # distribución sigue sirviéndose sólo por su dominio `*.cloudfront.net`, que es
+  # la URL que consume Android. Añadir alias exige el certificado (§viewer_certificate).
+  aliases = var.dominios_alternativos
+
+  # H09-2: WAF declarado en `modules/waf` y asociado aquí por ARN. El módulo del
+  # WAF no referencia la distribución, de modo que no hay ciclo Terraform.
+  web_acl_id = var.web_acl_arn
 
   origin {
     # `DomainName` es el nombre DNS del recurso de origen (documentación CloudFront:
@@ -225,6 +287,11 @@ resource "aws_cloudfront_distribution" "api" {
 
     # Compresión desactivada: la respuesta financiera no se reescribe en el borde.
     compress = false
+
+    # H09-2: HSTS y cabeceras de seguridad en el borde, gratis. La política
+    # administrada de AWS fija `Strict-Transport-Security`, `X-Content-Type-Options`,
+    # `X-Frame-Options` y `Referrer-Policy` aunque el origen no las envíe.
+    response_headers_policy_id = var.habilitar_hsts ? data.aws_cloudfront_response_headers_policy.seguridad[0].id : null
   }
 
   restrictions {
@@ -233,11 +300,27 @@ resource "aws_cloudfront_distribution" "api" {
     }
   }
 
-  viewer_certificate {
-    # Certificado por defecto de CloudFront: sin ACM, sin dominio propio (D2).
-    # LIMITACIÓN OFICIAL: con el certificado por defecto AWS fija la security
-    # policy en TLSv1 y no permite elegir TLSv1.2_2021 sin un certificado propio.
-    cloudfront_default_certificate = true
+  # H09-2: la rama ACM queda CONDICIONADA por variable y deshabilitada por
+  # defecto. Habilitarla exige un certificado real en us-east-1 que cubra TODOS
+  # los alias y un Gate humano; ver WAF_TLS_H09_DECISION.md §4.
+  #
+  # Certificado por defecto de CloudFront: sin ACM, sin dominio propio (D2).
+  # LIMITACIÓN OFICIAL: con el certificado por defecto AWS fija la security
+  # policy en TLSv1 y no permite elegir TLSv1.2_2021 sin un certificado propio.
+  dynamic "viewer_certificate" {
+    for_each = var.certificado_acm_arn == "" ? [1] : []
+    content {
+      cloudfront_default_certificate = true
+    }
+  }
+
+  dynamic "viewer_certificate" {
+    for_each = var.certificado_acm_arn == "" ? [] : [1]
+    content {
+      acm_certificate_arn      = var.certificado_acm_arn
+      ssl_support_method       = "sni-only"
+      minimum_protocol_version = var.minimum_protocol_version
+    }
   }
 
   tags = merge(
