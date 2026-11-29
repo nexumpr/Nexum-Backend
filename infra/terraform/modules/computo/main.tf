@@ -117,7 +117,11 @@ resource "aws_launch_template" "backend" {
     }
   }
 
-  user_data = base64encode(
+  # El proveedor de `aws_launch_template` envia `user_data` tal cual (base64), sin
+  # volver a codificar. AWS limita el user data a 16 384 bytes; con el agente
+  # CloudWatch el texto plano superaba el limite y `CreateLaunchTemplateVersion`
+  # fallaba. Se comprime con gzip y cloud-init lo descomprime al arrancar.
+  user_data = base64gzip(
     templatefile("${path.module}/user-data.sh.tftpl", {
       secretos_uri     = var.secretos_s3_uri
       artefacto_uri    = local.artefacto_uri
