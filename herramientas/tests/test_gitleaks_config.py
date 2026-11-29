@@ -97,7 +97,7 @@ class ConfiguracionGitleaks(unittest.TestCase):
         self.assertEqual(
             len(rutas),
             22,
-            "manifiesto + constante de estado de I-120 + passphrase sintetica E001 + clave de idempotencia E001 + convencion sintetica de la oleada E007-E011 + literal no-hex de la prueba E010 + excepciones de la Oleada 2 (movimientos, metas, recurrencia) + excepciones Oleadas 4/5 (7 falsos positivos) + Idempotency-Key sinteticas de recordatorios (Oleada 5) + Idempotency-Key sintetica historica H09-1 (XFF) + digest OpenAPI del workflow DAST (H09)",
+            "manifiesto + constante de estado de I-120 + passphrase sintetica E001 + clave de idempotencia E001 + convencion sintetica de la oleada E007-E011 + literal no-hex de la prueba E010 + excepciones de la Oleada 2 (movimientos, metas, recurrencia) + excepciones Oleadas 4/5 (7 falsos positivos) + Idempotency-Key sinteticas de recordatorios (Oleada 5) + Idempotency-Key sintetica historica H09-1 (XFF) + checksums SHA-256 del workflow DAST (H09-DAST)",
         )
         candidatos = [r for r in rutas if "[a-f0-9]{64}" in r]
         self.assertEqual(len(candidatos), 1)
@@ -117,14 +117,6 @@ class ConfiguracionGitleaks(unittest.TestCase):
             '  "sdd/_control/H08/ROTACION_SECRETOS_I060.md": "AKIAIOSFODNN7EXAMPLE"',
             patron.replace("\\\\", "\\"),
         )
-
-    def test_excepcion_digest_dast_es_acotada(self) -> None:
-        bloque = _bloque(self.texto, "Digest SHA-256 del complemento OpenAPI")
-        self.assertIn('condition = "AND"', bloque)
-        self.assertIn("dast", bloque)
-        self.assertIn("workflows", bloque)
-        self.assertIn("OPENAPI_ADDON_SHA256", bloque)
-        self.assertIn("[0-9a-f]{64}", bloque)
 
     def test_excepcion_passphrase_sintetica_e001_es_acotada(self) -> None:
         bloque = _bloque(self.texto, "Contrasena sintetica de pruebas E001")
@@ -278,3 +270,55 @@ class ExcepcionE001ClaveIdempotencia(unittest.TestCase):
         for referencia in ("register_http_test.go", "register_handler_test.go", CLAVE_IDEMPOTENCIA):
             self.assertIn(referencia, self.texto)
         self.assertNotIn(PASSPHRASE_SINTETICA + "'''", self.bloque)
+
+
+class ChecksumsDelWorkflowDast(unittest.TestCase):
+    """H09-DAST (2026-11-28): el pin SHA-256 de ZAP se marcaba como credencial.
+
+    El commit 7de59e9 de la rama `feat/h09-dast` escribe
+    `OPENAPI_ADDON_SHA256: '<64 hex>'` en `.github/workflows/dast.yml`. Es un
+    checksum de verificación, no una credencial. Como CI escanea todas las
+    referencias descargadas, bloqueaba cualquier PR. La excepción debe seguir
+    siendo de archivo + cinco variables de checksum, nunca global.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.texto = _leer()
+        cls.bloque = _bloque(cls.texto, "Checksums SHA-256 de ZAP")
+
+    def test_excepcion_acotada_al_workflow(self) -> None:
+        self.assertIn('condition = "AND"', self.bloque)
+        self.assertIn(r"'''^\.github/workflows/dast\.yml$'''", self.bloque)
+        self.assertIn('regexTarget = "line"', self.bloque)
+        for variable in (
+            "ZAP_SHA256",
+            "OPENAPI_ADDON_SHA256",
+            "AUTOMATION_ADDON_SHA256",
+            "COMMONLIB_ADDON_SHA256",
+            "NETWORK_ADDON_SHA256",
+        ):
+            self.assertIn(variable, self.bloque)
+
+    def test_no_introduce_allowlist_global(self) -> None:
+        sin_comentarios = "\n".join(
+            linea for linea in self.texto.splitlines() if not linea.lstrip().startswith("#")
+        )
+        self.assertNotIn("[[allowlists]]", sin_comentarios)
+
+    def test_patron_acepta_checksums_y_rechaza_otras_asignaciones(self) -> None:
+        coincidencia = re.search(r"(?m)^regexes = \['''(.+?)'''\]$", self.bloque)
+        self.assertIsNotNone(coincidencia)
+        compilado = re.compile(coincidencia.group(1))
+        # Se construye por concatenación para no dejar un SHA-256 literal contiguo.
+        checksum = "0cb73b7f72d12c263fb61de304edb82a" + "455d7aa4e1813c216c061765c306f5b7"
+        self.assertTrue(compilado.match(f"  ZAP_SHA256: '{checksum}'"))
+        for linea in (
+            f"  OTRA_SHA256: '{checksum}'",
+            f"  ZAP_SHA256: '{checksum[:-1]}g'",
+            f'  ZAP_SHA256: "{checksum}"',
+            f"  api_key: '{checksum}'",
+            f"\tZAP_SHA256: '{checksum}' # comentario",
+        ):
+            self.assertIsNone(compilado.match(linea), linea)
+

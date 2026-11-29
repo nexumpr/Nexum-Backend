@@ -201,6 +201,129 @@ variable "cloudfront_price_class" {
   default     = "PriceClass_100"
 }
 
+# --- H09-2: WAF, TLS/HSTS y protección de borrado ---------------------------
+
+variable "waf_habilitado" {
+  description = <<-EOT
+    Declara la WebACL de AWS WAF. true por defecto: el control existe en código,
+    pero `terraform apply` sigue bloqueado y la WebACL no está en AWS hasta el
+    Gate de despliegue.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "waf_scope" {
+  description = "CLOUDFRONT (recomendado: IP real del visor) o REGIONAL (ALB interno, XFF)"
+  type        = string
+  default     = "CLOUDFRONT"
+
+  validation {
+    condition     = contains(["CLOUDFRONT", "REGIONAL"], var.waf_scope)
+    error_message = "waf_scope debe ser CLOUDFRONT o REGIONAL."
+  }
+}
+
+variable "waf_modo" {
+  description = "count (observación, por defecto) o block (mitigación tras Gate y revisión de falsos positivos)"
+  type        = string
+  default     = "count"
+
+  validation {
+    condition     = contains(["count", "block"], var.waf_modo)
+    error_message = "waf_modo debe ser count o block."
+  }
+}
+
+variable "waf_rate_limit" {
+  description = "Peticiones por IP en 5 minutos antes de contar/bloquear"
+  type        = number
+  default     = 2000
+
+  validation {
+    condition     = var.waf_rate_limit >= 100 && var.waf_rate_limit <= 2000000
+    error_message = "waf_rate_limit debe estar entre 100 y 2 000 000."
+  }
+}
+
+variable "waf_forwarded_ip_header" {
+  description = "Cabecera usada para la IP del cliente cuando scope = REGIONAL"
+  type        = string
+  default     = "X-Forwarded-For"
+}
+
+variable "waf_fallback_behavior" {
+  description = "MATCH (cuenta cabeceras reenviadas malformadas) o NO_MATCH, sólo para REGIONAL"
+  type        = string
+  default     = "MATCH"
+
+  validation {
+    condition     = contains(["MATCH", "NO_MATCH"], var.waf_fallback_behavior)
+    error_message = "waf_fallback_behavior debe ser MATCH o NO_MATCH."
+  }
+}
+
+variable "waf_logging_habilitado" {
+  description = "Logging de WAF a CloudWatch Logs (coste variable no presupuestado); false por defecto"
+  type        = bool
+  default     = false
+}
+
+variable "waf_logging_retencion_dias" {
+  description = "Retención del log group `aws-waf-logs-*` cuando el logging está activo"
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30], var.waf_logging_retencion_dias)
+    error_message = "waf_logging_retencion_dias debe ser 1, 3, 5, 7, 14 o 30."
+  }
+}
+
+variable "alb_proteccion_borrado" {
+  description = "Deletion protection del ALB (coste 0). Un destroy exige desactivarla con Gate."
+  type        = bool
+  default     = true
+}
+
+variable "cloudfront_certificado_acm_arn" {
+  description = <<-EOT
+    ARN de certificado ACM en us-east-1 para TLS moderno. Vacío por defecto: no
+    hay evidencia de control de `nexum.finance`, no se solicita certificado y la
+    distribución conserva el certificado por defecto (TLSv1).
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.cloudfront_certificado_acm_arn == "" || can(regex("^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/.+$", var.cloudfront_certificado_acm_arn))
+    error_message = "cloudfront_certificado_acm_arn debe ser un ARN ACM de us-east-1 o cadena vacía."
+  }
+}
+
+variable "cloudfront_dominios_alternativos" {
+  description = "Alias de la distribución; sólo con certificado válido. No cambia la URL de Android"
+  type        = list(string)
+  default     = []
+}
+
+variable "cloudfront_minimum_protocol_version" {
+  description = "Mínimo TLS cuando hay certificado propio; sin certificado AWS fija TLSv1"
+  type        = string
+  default     = "TLSv1.2_2021"
+
+  validation {
+    condition     = contains(["TLSv1.2_2021", "TLSv1.2_2019", "TLSv1.2_2018"], var.cloudfront_minimum_protocol_version)
+    error_message = "cloudfront_minimum_protocol_version debe ser TLSv1.2_2021, TLSv1.2_2019 o TLSv1.2_2018."
+  }
+}
+
+variable "cloudfront_habilitar_hsts" {
+  description = "Adjunta HSTS y cabeceras de seguridad administradas por AWS (gratis)"
+  type        = bool
+  default     = true
+}
+
 # --- I-040: DynamoDB ---------------------------------------------------------
 
 variable "dynamodb_nombre_tabla" {

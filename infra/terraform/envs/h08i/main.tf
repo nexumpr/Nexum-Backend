@@ -33,6 +33,27 @@ provider "aws" {
   }
 }
 
+# H09-2: WAF de scope CLOUDFRONT. AWS sólo permite crear/administrar estas
+# WebACL en us-east-1, con independencia de la región del resto del stack.
+# La simulación IAM+SCP del 2026-11-28 devolvió `allowed` para
+# `wafv2:CreateWebACL`/`AssociateWebACL` con `aws:RequestedRegion=us-east-1`.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  default_tags {
+    tags = merge(
+      {
+        Proyecto = "Nexum-Backend"
+        Spec     = "H09-2-waf"
+        Entorno  = var.entorno
+        Gestion  = "terraform"
+      },
+      var.etiquetas
+    )
+  }
+}
+
 # RFC-011 — Nombres deterministas de los buckets y de las identidades de
 # publicación. Se derivan de la cuenta para poder referenciar los ARN sin
 # crear un ciclo entre los roles y los módulos que crean los buckets.
@@ -188,6 +209,57 @@ output "health_endpoints" {
   value = var.desplegar_aplicacion ? module.computo[0].health_endpoints : null
 }
 
+# --- H09-2: WAF (CloudFront global o ALB regional) --------------------------
+
+module "waf" {
+  source = "../../modules/waf"
+
+  providers = {
+    aws        = aws
+    aws.global = aws.us_east_1
+  }
+
+  proyecto  = "nexum"
+  entorno   = var.entorno
+  etiquetas = var.etiquetas
+
+  habilitar              = var.waf_habilitado
+  scope                  = var.waf_scope
+  region_global          = "us-east-1"
+  modo                   = var.waf_modo
+  rate_limit             = var.waf_rate_limit
+  forwarded_ip_header    = var.waf_forwarded_ip_header
+  fallback_behavior      = var.waf_fallback_behavior
+  habilitar_logging      = var.waf_logging_habilitado
+  retencion_logging_dias = var.waf_logging_retencion_dias
+}
+
+output "waf" {
+  description = "WebACL declarada (no aplicada), reglas, modo y logging"
+  value = {
+    arn        = module.waf.arn
+    name       = module.waf.name
+    scope      = module.waf.scope
+    modo       = module.waf.modo
+    reglas     = module.waf.reglas
+    rate_limit = module.waf.rate_limit
+    logging    = module.waf.logging
+    estado     = module.waf.estado
+    asociacion = var.waf_scope == "CLOUDFRONT" ? "web_acl_id de la distribucion" : "aws_wafv2_web_acl_association sobre el ALB"
+  }
+}
+
+# En scope REGIONAL la WebACL no se asocia por `web_acl_id` (eso es sólo
+# CloudFront): se asocia al ALB interno con `aws_wafv2_web_acl_association`.
+# La asociación vive en la raíz para no crear dependencia WAF -> balanceo dentro
+# del módulo y evitar un ciclo con `web_acl_arn`.
+resource "aws_wafv2_web_acl_association" "alb" {
+  count = var.waf_habilitado && var.waf_scope == "REGIONAL" && var.desplegar_aplicacion ? 1 : 0
+
+  resource_arn = module.balanceo[0].alb_arn
+  web_acl_arn  = module.waf.arn
+}
+
 # --- I-030: balanceo interno + publicación HTTPS por CloudFront (D2) -------
 
 module "balanceo" {
@@ -208,22 +280,35 @@ module "balanceo" {
   puerto_backend         = var.puerto_backend
   health_check_path      = var.health_check_path
   cloudfront_price_class = var.cloudfront_price_class
+
+  # H09-2 — WAF, TLS y protección de borrado.
+  # El ARN se calcula en `module.waf`, que no depende de esta distribución: no
+  # hay ciclo. Sólo se asocia en scope CLOUDFRONT; en REGIONAL la asociación se
+  # hace contra el ALB en la raíz.
+  web_acl_arn              = var.waf_habilitado && var.waf_scope == "CLOUDFRONT" ? module.waf.arn : ""
+  proteccion_borrado_alb   = var.alb_proteccion_borrado
+  certificado_acm_arn      = var.cloudfront_certificado_acm_arn
+  dominios_alternativos    = var.cloudfront_dominios_alternativos
+  minimum_protocol_version = var.cloudfront_minimum_protocol_version
+  habilitar_hsts           = var.cloudfront_habilitar_hsts
 }
 
 output "balanceo" {
   description = "ALB interno, target group, VPC origin y dominio CloudFront"
   value = var.desplegar_aplicacion ? {
-    alb_arn           = module.balanceo[0].alb_arn
-    alb_es_interno    = module.balanceo[0].alb_es_interno
-    target_group_arn  = module.balanceo[0].target_group_arn
-    listener          = module.balanceo[0].listener_http_privado
-    health_check      = module.balanceo[0].health_check
-    vpc_origin_id     = module.balanceo[0].vpc_origin_id
-    cloudfront_domain = module.balanceo[0].cloudfront_domain_name
-    cloudfront_id     = module.balanceo[0].cloudfront_distribution_id
-    certificado       = module.balanceo[0].cloudfront_certificado
-    sin_cache         = module.balanceo[0].sin_cache
-    estado_despliegue = module.balanceo[0].estado_despliegue
+    alb_arn            = module.balanceo[0].alb_arn
+    alb_es_interno     = module.balanceo[0].alb_es_interno
+    target_group_arn   = module.balanceo[0].target_group_arn
+    listener           = module.balanceo[0].listener_http_privado
+    health_check       = module.balanceo[0].health_check
+    vpc_origin_id      = module.balanceo[0].vpc_origin_id
+    cloudfront_domain  = module.balanceo[0].cloudfront_domain_name
+    cloudfront_id      = module.balanceo[0].cloudfront_distribution_id
+    certificado        = module.balanceo[0].cloudfront_certificado
+    sin_cache          = module.balanceo[0].sin_cache
+    waf                = module.balanceo[0].waf
+    proteccion_borrado = module.balanceo[0].proteccion_borrado
+    estado_despliegue  = module.balanceo[0].estado_despliegue
   } : null
 }
 
