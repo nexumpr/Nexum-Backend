@@ -77,7 +77,7 @@
   "herramientas/tests/test_permisos_opencode.py": "438387c061de5ada1c030b10d20472699ba401497601016b38268374cd31f617",
   "herramientas/tests/test_plan_bootstrap.py": "ea8ea4ab0b8b38317c6e5c40cb1196b55d20a05cdd9205808bd9d1f739131435",
   "herramientas/tests/test_preparacion_e005.py": "cbfc34da973d50f568739ec6b5af4291d602db242a5c096e67121500849415d5",
-  "herramientas/tests/test_release_h09.py": "cdee05ec7a2b2132ea6aa0c0e1a9a2c8883f16b6c4315678fff608804a5686ce",
+  "herramientas/tests/test_release_h09.py": "6aa9d706e8b9c4608df4677417f7f51d0a1947490fd4436a91bd4a26b802f97e",
   "herramientas/tests/test_rotacion_secretos_h09.py": "efa07cb808260010e08078a56a6d31f9ebc82362fed217608126f902407dca1e",
   "herramientas/tests/test_run_ci_y_entorno.py": "4bfe9bb37f23493d2623a461de6692eda7938debe4e1d9f57a74ad098a633f55",
   "herramientas/tests/test_simular_despliegue.py": "a01cddede14c6a749c2ea356b77ce1ad0c5ad2c3e9400f5491ebe68d6e26635e",
