@@ -195,6 +195,78 @@ variable "cloudfront_price_class" {
   }
 }
 
+# --- H09-2: WAF, TLS, HSTS y protección de borrado ---------------------------
+
+variable "web_acl_arn" {
+  description = <<-EOT
+    ARN de la WebACL de `modules/waf` que se asocia a la distribución. Cadena
+    vacía = sin WAF (sólo válido antes del Gate de despliegue). Sin valor por
+    defecto: cada instanciación debe decidir explícitamente si asocia WAF, y el
+    módulo no puede quedar «sin WAF» por olvido. El módulo del WAF no referencia
+    la distribución, de modo que no hay ciclo.
+  EOT
+  type        = string
+
+  validation {
+    condition     = var.web_acl_arn == "" || can(regex("^arn:aws[a-z-]*:wafv2:", var.web_acl_arn))
+    error_message = "web_acl_arn debe ser un ARN de WAFv2 o cadena vacía."
+  }
+}
+
+variable "proteccion_borrado_alb" {
+  description = <<-EOT
+    Deletion protection del ALB (coste 0). true por defecto: un teardown exige
+    desactivarla con un apply autorizado y Gate, de modo que un `destroy`
+    accidental no deje el servicio sin balanceador.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "certificado_acm_arn" {
+  description = <<-EOT
+    Certificado ACM de us-east-1 para TLS moderno. Vacío por defecto: sin
+    dominio propio verificado no se solicita certificado y la distribución usa
+    el certificado por defecto (TLSv1). Habilitarlo exige Gate y verificación
+    de que el certificado cubre todos los alias.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.certificado_acm_arn == "" || can(regex("^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/.+$", var.certificado_acm_arn))
+    error_message = "certificado_acm_arn debe ser un ARN ACM de us-east-1 o cadena vacía."
+  }
+}
+
+variable "dominios_alternativos" {
+  description = "Alias (CNAME) de la distribución. Sólo con certificado ACM válido; no cambia la URL de Android"
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for d in var.dominios_alternativos : can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", d))])
+    error_message = "Cada alias debe ser un nombre DNS en minúsculas."
+  }
+}
+
+variable "minimum_protocol_version" {
+  description = "Mínimo TLS del certificado propio; con el certificado por defecto AWS fija TLSv1"
+  type        = string
+  default     = "TLSv1.2_2021"
+
+  validation {
+    condition     = contains(["TLSv1.2_2021", "TLSv1.2_2019", "TLSv1.2_2018"], var.minimum_protocol_version)
+    error_message = "minimum_protocol_version debe ser TLSv1.2_2021, TLSv1.2_2019 o TLSv1.2_2018."
+  }
+}
+
+variable "habilitar_hsts" {
+  description = "Adjunta la política administrada de AWS con HSTS y cabeceras de seguridad (gratuita)"
+  type        = bool
+  default     = true
+}
+
 variable "ipv6_habilitado" {
   description = "IPv6 para visitantes. Se deja en false: el VPC origin IPv4 no lo requiere y el SDD no lo exige"
   type        = bool

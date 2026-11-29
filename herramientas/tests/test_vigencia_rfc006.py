@@ -15,6 +15,11 @@ RFC_OK = """# RFC-006
 - Caduca el **2026-12-02** (fecha de evaluacion) o en el Gate de despliegue AWS.
 """
 
+RFC_IMPLEMENTADO = RFC_OK + """
+## 10. Control implementado
+**Estado:** `CONTROL_IMPLEMENTADO_PENDIENTE_APPLY`.
+"""
+
 IGNORE_OK = """misconfigurations:
   - id: AWS-0011
     paths:
@@ -23,6 +28,32 @@ IGNORE_OK = """misconfigurations:
     statement: >-
       RFC-006 aprobada con APRUEBO_RFC_006_WAF_TEMPORAL.
 """
+
+IGNORE_SIN_AWS0011 = """misconfigurations:
+  - id: AWS-0054
+    paths:
+      - "modules/balanceo/main.tf"
+"""
+
+WAF_MIN = """resource "aws_wafv2_web_acl" "principal" {
+  name  = "nexum-h08i-api"
+  scope = "CLOUDFRONT"
+}
+"""
+
+BALANCEO_MIN = """resource "aws_cloudfront_distribution" "api" {
+  web_acl_id = var.web_acl_arn
+}
+"""
+
+
+def _codigo_waf(raiz: Path) -> None:
+    modulo = raiz / "infra" / "terraform" / "modules" / "waf"
+    balanceo = raiz / "infra" / "terraform" / "modules" / "balanceo"
+    modulo.mkdir(parents=True, exist_ok=True)
+    balanceo.mkdir(parents=True, exist_ok=True)
+    (modulo / "main.tf").write_text(WAF_MIN, encoding="utf-8")
+    (balanceo / "main.tf").write_text(BALANCEO_MIN, encoding="utf-8")
 
 
 class VigenciaRFC006(unittest.TestCase):
@@ -76,6 +107,25 @@ class VigenciaRFC006(unittest.TestCase):
         r = self._ejecutar(self._raiz(ignore=ignore), "2026-11-08")
         self.assertEqual(r.returncode, 1)
         self.assertIn("IGNORE_SIN_AWS0011", r.stdout)
+
+    def test_control_implementado_sin_excepcion_pasa(self) -> None:
+        raiz = self._raiz(rfc=RFC_IMPLEMENTADO, ignore=IGNORE_SIN_AWS0011)
+        _codigo_waf(raiz)
+        r = self._ejecutar(raiz, "2026-12-31")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("WAF declarado", r.stdout)
+
+    def test_control_implementado_con_excepcion_residual_falla(self) -> None:
+        raiz = self._raiz(rfc=RFC_IMPLEMENTADO, ignore=IGNORE_OK)
+        _codigo_waf(raiz)
+        r = self._ejecutar(raiz, "2026-11-08")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("AWS0011_EXCEPCION_RESIDUAL_CON_CONTROL_IMPLEMENTADO", r.stdout)
+
+    def test_marcador_sin_codigo_waf_no_basta(self) -> None:
+        r = self._ejecutar(self._raiz(rfc=RFC_IMPLEMENTADO, ignore=IGNORE_SIN_AWS0011), "2026-11-08")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("IGNORE_SIN_AWS0011_CONTROL_NO_IMPLEMENTADO", r.stdout)
 
     def test_ruta_no_autorizada_falla(self) -> None:
         ignore = IGNORE_OK.replace('"modules/balanceo/main.tf"', '"modules/red/main.tf"')

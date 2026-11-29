@@ -488,17 +488,21 @@ class EscaneoIaCReal(unittest.TestCase):
         self.assertIn("--ignorefile .trivyignore.yaml", self.bloque)
         self.assertNotIn("--ignore-policy", self.bloque)
         ids = re.findall(r"(?m)^\s*-\s+id:\s*(\S+)\s*$", self.ignore)
-        # RFC-004 (2026-11-09): AWS-0132 queda acotada a dos rutas (state y secretos).
-        self.assertEqual(set(ids), {"AWS-0011", "AWS-0054", "AWS-0132"}, ids)
-        self.assertEqual(len(ids), 5, ids)
-        self.assertEqual(len(re.findall(r"(?m)^\s*statement:", self.ignore)), 5)
+        # H09-2 (2026-11-28): AWS-0011 ya no se exceptúa porque el WAF está
+        # declarado en `modules/waf` y la distribución lo referencia por
+        # `web_acl_id`. Quedan AWS-0054 (ALB HTTP interno, D2) y AWS-0132 (SSE-S3).
+        self.assertEqual(set(ids), {"AWS-0054", "AWS-0132"}, ids)
+        self.assertEqual(len(ids), 4, ids)
+        self.assertEqual(len(re.findall(r"(?m)^\s*statement:", self.ignore)), 4)
         self.assertIn('"modules/secretos/main.tf"', self.ignore)
         self.assertIn('"modules/artefactos/main.tf"', self.ignore)
         self.assertIn("APRUEBO_RFC004_OPCION_B", self.ignore)
         self.assertNotIn('"*"', self.ignore)
         self.assertNotIn("id: *", self.ignore)
-        self.assertIn("RFC-006", self.ignore)
-        self.assertIn("expired_at: 2026-12-02T00:00:00Z", self.ignore)
+        # Sin excepción de WAF: el control debe existir en código.
+        self.assertNotIn("AWS-0011", self.ignore)
+        self.assertTrue((RAIZ / "infra" / "terraform" / "modules" / "waf" / "main.tf").is_file())
+        self.assertIn("web_acl_id", _leer(RAIZ / "infra" / "terraform" / "modules" / "balanceo" / "main.tf"))
 
     def test_rfc006_aprobada_con_alcance_y_caducidad(self) -> None:
         rfc = RAIZ / "sdd" / "_control" / "H08" / "RFC-006-EXCEPCION_WAF_I030.md"
@@ -540,7 +544,9 @@ class EscaneoIaCReal(unittest.TestCase):
     def test_vigencia_rfc006_automatizada(self) -> None:
         self.assertIn("verificar_vigencia_rfc006.py", self.bloque)
         self.assertIn("Caduca el **2026-12-02**", _leer(RAIZ / "sdd" / "_control" / "H08" / "RFC-006-EXCEPCION_WAF_I030.md"))
-        self.assertIn("expired_at: 2026-12-02T00:00:00Z", self.ignore)
+        # H09-2: sin excepción activa, la vigilancia exige el control en código.
+        self.assertNotIn("expired_at: 2026-12-02T00:00:00Z", self.ignore)
+        self.assertIn("CONTROL_IMPLEMENTADO_PENDIENTE_APPLY", _leer(RAIZ / "sdd" / "_control" / "H08" / "RFC-006-EXCEPCION_WAF_I030.md"))
 
     def test_sin_credenciales_aws_en_el_escaneo(self) -> None:
         inicio = self.bloque.index("Instalar Trivy")

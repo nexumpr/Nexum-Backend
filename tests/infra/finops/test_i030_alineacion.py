@@ -81,9 +81,19 @@ class ModuloNoIntroduceCostes(unittest.TestCase):
         self.assertEqual(self.texto.count('resource "aws_cloudfront_vpc_origin" "'), 1)
         self.assertEqual(self.texto.count('resource "aws_cloudfront_distribution" "'), 1)
 
-    def test_deletion_protection_desactivada_para_teardown(self) -> None:
-        """El plan Free debe poder destruir; destroy sigue exigiendo Gate humano."""
-        self.assertIn("enable_deletion_protection = false", self.texto)
+    def test_deletion_protection_activa_con_variable_de_teardown(self) -> None:
+        """H09-2: protección activa por defecto; destroy exige Gate y desactivarla."""
+        self.assertIn("enable_deletion_protection = var.proteccion_borrado_alb", self.texto)
+        variables = RAIZ / "infra" / "terraform" / "modules" / "balanceo" / "variables.tf"
+        self.assertRegex(
+            variables.read_text(encoding="utf-8"),
+            r'variable "proteccion_borrado_alb"[\s\S]*?default\s*=\s*true',
+        )
+        env_vars = RAIZ / "infra" / "terraform" / "envs" / "h08i" / "variables.tf"
+        self.assertRegex(
+            env_vars.read_text(encoding="utf-8"),
+            r'variable "alb_proteccion_borrado"[\s\S]*?default\s*=\s*true',
+        )
 
 
 if __name__ == "__main__":
