@@ -208,10 +208,33 @@ class AgenteCloudWatchComportamiento(unittest.TestCase):
         self.assertIn("systemctl restart amazon-cloudwatch-agent", log)
 
         config = json.loads((cajas["agent"] / "etc" / "amazon-cloudwatch-agent.json").read_text(encoding="utf-8"))
-        unidad = config["logs"]["logs_collected"]["journald"]["collect_list"][0]
-        self.assertEqual(unidad["units"], ["nexum-backend"])
+        unidad = config["logs"]["logs_collected"]["files"]["collect_list"][0]
+        self.assertEqual(unidad["file_path"], "/var/log/nexum/backend.log")
+        self.assertNotIn("log_format", unidad)
         self.assertEqual(unidad["log_group_name"], "/nexum/h09/backend")
         self.assertEqual(unidad["log_stream_name"], "i-0123456789abcdef0")
+        # Contraste con el esquema oficial de la version fijada: cualquier clave
+        # fuera de `logsFilesDefinition` haria que fetch-config rechazara todo.
+        permitidas = {
+            "file_path",
+            "log_group_name",
+            "log_stream_name",
+            "log_group_class",
+            "multi_line_start_pattern",
+            "timestamp_format",
+            "timezone",
+            "trim_timestamp",
+            "encoding",
+            "auto_removal",
+            "backpressure_mode",
+            "blacklist",
+            "publish_multi_logs",
+            "retention_in_days",
+            "filters",
+            "service.name",
+            "deployment.environment",
+        }
+        self.assertLessEqual(set(unidad), permitidas)
 
         limites = (cajas["systemd"] / "amazon-cloudwatch-agent.service.d" / "limites.conf").read_text(encoding="utf-8")
         self.assertIn("MemoryMax=256M", limites)
@@ -249,11 +272,15 @@ class AgenteCloudWatchComportamiento(unittest.TestCase):
         self.assertIn("version instalada", resultado.stdout)
         self.assertIn("BACKEND_CONTINUA", resultado.stdout)
 
-    def test_journald_inactivo_y_backend_continua(self) -> None:
+    def test_config_usa_archivo_json_y_no_journald(self) -> None:
         base, cajas, rpm, sha = self._base()
-        resultado = self._run(base, cajas, rpm, sha, FAKE_JOURNALD_RC="1")
-        self.assertIn("RC=1", resultado.stdout)
-        self.assertIn("BACKEND_CONTINUA", resultado.stdout)
+        resultado = self._run(base, cajas, rpm, sha)
+        self.assertIn("RC=0", resultado.stdout)
+        config = json.loads((cajas["agent"] / "etc" / "amazon-cloudwatch-agent.json").read_text())
+        self.assertNotIn("journald", config["logs"]["logs_collected"])
+        entrada = config["logs"]["logs_collected"]["files"]["collect_list"][0]
+        self.assertEqual(entrada["file_path"], "/var/log/nexum/backend.log")
+        self.assertNotIn("log_format", entrada)
 
     def test_imds_falla_y_backend_continua(self) -> None:
         base, cajas, rpm, sha = self._base()

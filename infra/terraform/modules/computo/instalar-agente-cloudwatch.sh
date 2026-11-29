@@ -102,11 +102,6 @@ instalar_agente_cloudwatch() {
     return 1
   fi
 
-  if ! systemctl is-active --quiet systemd-journald; then
-    printf '%s\n' "[agente][WARN] systemd-journald no esta activo; el agente no puede leer journald"
-    return 1
-  fi
-
   # 3. Identidad de la instancia por IMDSv2, para separar los streams de las 2 EC2.
   token="$(curl -fsS -X PUT --max-time 2 -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token 2>/dev/null)" || return 1
   instancia="$(curl -fsS --max-time 2 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id 2>/dev/null)" || return 1
@@ -115,7 +110,13 @@ instalar_agente_cloudwatch() {
     return 1
   fi
 
-  # 4. Configuracion: journald de la unidad del backend, sin PII adicional.
+  # 4. Configuracion: archivo JSON del backend, con campos de primer nivel.
+  #    El agente publica cada linea TAL CUAL como mensaje del evento; por eso los
+  #    metric filters (`$.event`, `$.status`, `$.build_version`) funcionan sobre
+  #    el JSON del archivo. NO se usa `log_format`: ese campo no existe en el
+  #    esquema oficial de la version fijada
+  #    (translator/config/schema.json v1.300075.0, `additionalProperties: false`)
+  #    y `fetch-config` rechazaria la configuracion completa.
   if ! install -d -m 0755 "$dir_agente/etc"; then
     return 1
   fi
@@ -129,10 +130,10 @@ instalar_agente_cloudwatch() {
   "logs": {
     "force_flush_interval": 5,
     "logs_collected": {
-      "journald": {
+      "files": {
         "collect_list": [
           {
-            "units": ["$servicio"],
+            "file_path": "/var/log/nexum/backend.log",
             "log_group_name": "$log_group",
             "log_stream_name": "$instancia"
           }
@@ -171,6 +172,6 @@ UNIT
   systemctl restart amazon-cloudwatch-agent >/dev/null 2>&1 || return 1
   systemctl is-active --quiet amazon-cloudwatch-agent || return 1
 
-  printf '%s\n' "[agente] CloudWatch agent activo: journald $servicio -> $log_group stream=$instancia"
+  printf '%s\n' "[agente] CloudWatch agent activo: /var/log/nexum/backend.log -> $log_group stream=$instancia"
   return 0
 }

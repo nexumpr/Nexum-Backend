@@ -146,3 +146,16 @@ func TestRunFallaConPuertoOcupado(t *testing.T) {
 	}
 	_ = json.Valid(buf.Bytes()) // el handler JSON debe emitir líneas válidas
 }
+
+func TestConfigurarIdentidadRuntime(t *testing.T) {
+	t.Setenv("APP_ENV", "PRODUCTION")
+	t.Setenv("NEXUM_NODE_ID", "i-0123456789abcdef0")
+
+	cfg := configurarIdentidadRuntime(nexumhttp.DefaultServerConfig())
+	if cfg.Environment != "PRODUCTION" {
+		t.Fatalf("environment=%q, se esperaba PRODUCTION", cfg.Environment)
+	}
+	if cfg.InstanceID != "i-0123456789abcdef0" {
+		t.Fatalf("instanceId=%q, se esperaba el nodo real", cfg.InstanceID)
+	}
+}

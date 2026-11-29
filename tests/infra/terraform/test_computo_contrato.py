@@ -150,7 +150,10 @@ class Bootstrap(unittest.TestCase):
         self.assertIn("/etc/systemd/system/$SERVICIO.service", self.userdata)
         self.assertIn("systemctl daemon-reload", self.userdata)
         self.assertIn('systemctl enable "$SERVICIO"', self.userdata)
-        self.assertIn('systemctl restart "$SERVICIO"', self.userdata)
+        # H09-90: arranque unico con `start`. Reiniciar tras activar el agente
+        # podria interrumpir una instancia que ya estuviera atendiendo trafico.
+        self.assertIn('systemctl start "$SERVICIO"', self.userdata)
+        self.assertNotIn('systemctl restart "$SERVICIO"', self.userdata)
 
     def test_binario_propiedad_de_root(self) -> None:
         self.assertIn('install -m 0755 -o root -g root "$TMP/nexum-backend"', self.userdata)

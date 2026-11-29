@@ -105,7 +105,7 @@ def _fixture(
 
 
 class ReleaseValido(unittest.TestCase):
-    def test_v0_22_0_valido(self) -> None:
+    def test_v0_22_1_valido(self) -> None:
         carpeta = Path(tempfile.mkdtemp(prefix="h09-rel-"))
         run, arts, binario, sbom = _fixture(carpeta)
         destino = carpeta / "custodia"
@@ -113,18 +113,18 @@ class ReleaseValido(unittest.TestCase):
             run=json.loads(run.read_text(encoding="utf-8")),
             artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
             sha40=SHA,
-            version="v0.22.0",
+            version="v0.22.1",
             destino=destino,
             binario_zip=binario,
             sbom_zip=sbom,
             unidad=UNIDAD,
             run_id=123,
         )
-        self.assertEqual(manifiesto["release_id"], f"v0.22.0+{SHA[:12]}")
-        self.assertEqual(manifiesto["version"], "v0.22.0")
+        self.assertEqual(manifiesto["release_id"], f"v0.22.1+{SHA[:12]}")
+        self.assertEqual(manifiesto["version"], "v0.22.1")
         self.assertEqual(manifiesto["sha40"], SHA)
         self.assertEqual(manifiesto["artefactos"]["binario"]["elf"]["arquitectura"], "AArch64")
-        self.assertEqual(manifiesto["artefactos"]["unidad"]["sha256"], "6fa4d5fb051914102b1bc3b6cd2814e881bf02bb26df1d938f4f0d46e15705cc")
+        self.assertEqual(manifiesto["artefactos"]["unidad"]["sha256"], "16e0dbaa830bc16f5f3e05c6a3a4db168ec7ee0f86eb356cb5ddb40448a56e94")
         self.assertFalse(manifiesto["publicado_en_s3"])
         self.assertFalse(manifiesto["aws_consultado"])
         self.assertTrue((destino / "manifiesto_release.json").is_file())
@@ -139,14 +139,14 @@ class ReleaseValido(unittest.TestCase):
             run=json.loads(run.read_text(encoding="utf-8")),
             artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
             sha40=SHA,
-            version="v0.22.0",
+            version="v0.22.1",
             destino=carpeta / "custodia",
             binario_zip=binario,
             sbom_zip=sbom,
             unidad=UNIDAD,
-            unidad_sha256_esperado="6fa4d5fb051914102b1bc3b6cd2814e881bf02bb26df1d938f4f0d46e15705cc",
+            unidad_sha256_esperado="16e0dbaa830bc16f5f3e05c6a3a4db168ec7ee0f86eb356cb5ddb40448a56e94",
         )
-        self.assertEqual(manifiesto["artefactos"]["unidad"]["sha256"], "6fa4d5fb051914102b1bc3b6cd2814e881bf02bb26df1d938f4f0d46e15705cc")
+        self.assertEqual(manifiesto["artefactos"]["unidad"]["sha256"], "16e0dbaa830bc16f5f3e05c6a3a4db168ec7ee0f86eb356cb5ddb40448a56e94")
 
 
 class Rechazos(unittest.TestCase):
@@ -156,7 +156,7 @@ class Rechazos(unittest.TestCase):
             run=json.loads(run.read_text(encoding="utf-8")),
             artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
             sha40=SHA,
-            version="v0.22.0",
+            version="v0.22.1",
             destino=carpeta / "custodia",
             binario_zip=binario,
             sbom_zip=sbom,
@@ -222,7 +222,7 @@ class Rechazos(unittest.TestCase):
                 run=json.loads(run.read_text(encoding="utf-8")),
                 artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
                 sha40=SHA,
-                version="v0.22.0",
+                version="v0.22.1",
                 destino=carpeta / "custodia",
                 binario_zip=binario,
                 sbom_zip=sbom,
@@ -239,7 +239,7 @@ class Rechazos(unittest.TestCase):
                 run=json.loads(run.read_text(encoding="utf-8")),
                 artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
                 sha40=SHA,
-                version="v0.22.0",
+                version="v0.22.1",
                 destino=RAIZ / "custodia-temporal",
                 binario_zip=binario,
                 sbom_zip=sbom,
@@ -269,7 +269,7 @@ class Rechazos(unittest.TestCase):
                 run=json.loads(run.read_text(encoding="utf-8")),
                 artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
                 sha40=SHA,
-                version="v0.22.0",
+                version="v0.22.1",
                 destino=carpeta / "custodia",
                 binario_zip=binario,
                 sbom_zip=sbom,
@@ -285,7 +285,7 @@ class Rechazos(unittest.TestCase):
                 run=json.loads(run.read_text(encoding="utf-8")),
                 artefactos_json=json.loads(arts.read_text(encoding="utf-8")),
                 sha40=SHA,
-                version="v0.22.0",
+                version="v0.22.1",
                 destino=carpeta / "custodia",
                 binario_zip=binario,
                 sbom_zip=sbom,
@@ -309,15 +309,15 @@ class Cli(unittest.TestCase):
                     "--sha",
                     SHA,
                     "--version",
-                    "v0.22.0",
+                    "v0.22.1",
                     "--destino",
                     str(carpeta / "custodia"),
                     "--descargar",
                 ]
             )
 
-    def test_version_v0_22_0_construye_release_id(self) -> None:
-        self.assertEqual(rel.construir_release_id("v0.22.0", SHA), f"v0.22.0+{SHA[:12]}")
+    def test_version_v0_22_1_construye_release_id(self) -> None:
+        self.assertEqual(rel.construir_release_id("v0.22.1", SHA), f"v0.22.1+{SHA[:12]}")
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -35,7 +36,14 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 
 	// H09-3: evento de arranque consumido por el metric filter `startup`.
 	// Sin secretos: version del build y hostname de la instancia.
-	telemetry.NewEventLogger(logger).Startup(ctx, telemetry.BuildVersion(), telemetry.NodeID())
+	eventos := telemetry.NewEventLogger(logger)
+	version := telemetry.BuildVersion()
+	eventos.Startup(ctx, version, telemetry.NodeID())
+
+	// H09-90: una variable de entorno no demuestra el origen del artefacto. Se
+	// concilia el sha declarado por la ruta del release con la revision que el
+	// compilador grabo en el binario; una discrepancia se registra como ERROR.
+	eventos.BuildIdentity(ctx, telemetry.ReconciliarIdentidadRelease(version, telemetry.RevisionEmbebida()))
 
 	// A-090: registro de salud conectado al runtime real. No se registran
 	// dependencias todavía (DynamoDB/Redis se integran en I-040/I-050); por
@@ -290,7 +298,7 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 		defer cerrarScheduler()
 	}
 
-	srv := nexumhttp.NewHTTPServer(cfg, router, logger)
+	srv := nexumhttp.NewHTTPServer(configurarIdentidadRuntime(cfg), router, logger)
 
 	// Start bloquea hasta que el listener falla o se cierra; el canal transporta
 	// el motivo para distinguir un fallo real de un cierre esperado.
@@ -326,6 +334,20 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 	}
 
 	return nil
+}
+
+// configurarIdentidadRuntime sustituye los valores por defecto de `http_request`
+// (`local`/`unknown`) por el entorno y el nodo reales. Sin esto, los logs de
+// peticion no permitian atribuir una instancia ni distinguir produccion, aunque
+// el evento de arranque si lo hiciera.
+func configurarIdentidadRuntime(cfg nexumhttp.ServerConfig) nexumhttp.ServerConfig {
+	if entorno := strings.TrimSpace(os.Getenv("APP_ENV")); entorno != "" {
+		cfg.Environment = entorno
+	}
+	if nodo := strings.TrimSpace(telemetry.NodeID()); nodo != "" {
+		cfg.InstanceID = nodo
+	}
+	return cfg
 }
 
 func main() {
