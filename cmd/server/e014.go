@@ -19,6 +19,7 @@ import (
 	"github.com/nexumpr/Nexum-Backend/internal/infrastructure/security"
 	nexumhttp "github.com/nexumpr/Nexum-Backend/internal/transport/http"
 	"github.com/nexumpr/Nexum-Backend/pkg/httputil"
+	"github.com/nexumpr/Nexum-Backend/pkg/telemetry"
 )
 
 // claveLiderPurga es la clave de liderazgo del worker en Redis. No es una autoridad de
@@ -174,6 +175,8 @@ func iniciarPurgaE014(ctx context.Context, d *dependenciasOleada2) (func(), func
 			}
 		}
 	}()
+
+	go telemetry.Latir(runCtx, logger, telemetry.WorkerPurge, telemetry.DefaultLatido)
 
 	var unaVez sync.Once
 	cerrar := func() {
