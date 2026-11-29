@@ -22,6 +22,19 @@ func TestAvisoContenidoSHA(t *testing.T) {
 	}
 }
 
+func TestAvisoV3NoReemplazaAlVigente(t *testing.T) {
+	if VersionAviso != "2026-11-v2" {
+		t.Fatalf("la versión vigente cambió a %q; la v3 requiere Gate", VersionAviso)
+	}
+	suma := sha256.Sum256([]byte(Contenido()))
+	if hex.EncodeToString(suma[:]) != shaAvisoPropuesto {
+		t.Fatalf("el contenido vigente (v2) cambió: %x", suma)
+	}
+	if len([]byte(Contenido())) != 6761 {
+		t.Fatalf("bytes del contenido vigente inesperados: %d", len([]byte(Contenido())))
+	}
+}
+
 func TestParseEffectiveAt(t *testing.T) {
 	fecha, err := ParseEffectiveAt("2026-11-18T00:00:00Z")
 	if err != nil || fecha.IsZero() {

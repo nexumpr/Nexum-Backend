@@ -1,4 +1,4 @@
-# Redis RBAC — verificación de configuración y límites desde fuera de la VPC
+# Redis RBAC — verificación de configuración, ACL y riesgo residual
 
 | Campo | Valor |
 |---|---|
@@ -7,77 +7,95 @@
 | Clúster | `nexum-h08i-redis` — `nexum-h08i-redis-001` |
 | Motor | Redis OSS `7.1.0`, `cache.t4g.micro`, un nodo |
 | Estado observado | `available` |
+| Lecturas | Propias para cluster/TLS; del Scrum Master para usuarios y grupos |
 
-## 1. Lecturas ejecutadas en esta sesión
+## 1. Lecturas ejecutadas
 
-| Comando | Resultado relevante | Estado |
+| Comando | Resultado relevante | Procedencia |
 |---|---|---|
-| `aws elasticache describe-replication-groups --region us-east-2 --profile nexum` | `ReplicationGroupId=nexum-h08i-redis`, `Status=available`, `UserGroupIds=["nexum-app"]`, `TransitEncryptionEnabled=true`, `AtRestEncryptionEnabled=true`, `CacheNodeType=cache.t4g.micro`, `AutomaticFailover=disabled`, `MultiAZ=disabled`. | `VERIFIED_AWS` |
-| `aws elasticache describe-cache-clusters --region us-east-2 --profile nexum` | `CacheClusterId=nexum-h08i-redis-001`, `CacheClusterStatus=available`, `Engine=redis`, `EngineVersion=7.1.0`, `PreferredAvailabilityZone=us-east-2a`, `TransitEncryptionEnabled=true`, `AtRestEncryptionEnabled=true`, `ReplicationGroupId=nexum-h08i-redis`. | `VERIFIED_AWS` |
+| `aws elasticache describe-replication-groups` | `ReplicationGroupId=nexum-h08i-redis`, `Status=available`, `UserGroupIds=["nexum-app"]`, `TransitEncryptionEnabled=true`, `AtRestEncryptionEnabled=true`, `CacheNodeType=cache.t4g.micro`, `AutomaticFailover=disabled`, `MultiAZ=disabled`. | `VERIFIED_AWS` propia |
+| `aws elasticache describe-cache-clusters` | `CacheClusterId=nexum-h08i-redis-001`, `CacheClusterStatus=available`, `Engine=redis`, `EngineVersion=7.1.0`, `PreferredAvailabilityZone=us-east-2a`, `TransitEncryptionEnabled=true`, `AtRestEncryptionEnabled=true`, `ReplicationGroupId=nexum-h08i-redis`. | `VERIFIED_AWS` propia |
+| `aws elasticache describe-users` | Cuatro usuarios: `default`, `default.iam-user`, `nexum-app`, `nexum-default-off`. Detalle en §2. | `VERIFIED_AWS_SM` 2026-11-28 |
+| `aws elasticache describe-user-groups` | Dos grupos: `default.iam-user-group` → `default.iam-user`; `nexum-app` → `nexum-app` + `nexum-default-off`. Detalle en §3. | `VERIFIED_AWS_SM` 2026-11-28 |
 
-La salida demuestra que el **grupo de usuarios RBAC `nexum-app` está acoplado al grupo de replicación** y que
-el clúster usa **TLS en tránsito** y **cifrado en reposo**. No demuestra, por sí sola, qué usuarios contiene el
-grupo ni qué comandos permite la ACL.
+## 2. Usuarios observados
 
-## 2. Lecturas bloqueadas por la política local
+| Usuario | UserName | Access string | Grupo | Observación |
+|---|---|---|---|---|
+| `default` | `default` | `on ~* +@all` | No está en `nexum-app` | **Identidad global de acceso total**, latente. No se puede borrar. |
+| `default.iam-user` | `default.iam-user` | `on ~* +@all` | `default.iam-user-group` | **Identidad global de acceso total**, no asociada al clúster. Se debe evaluar. |
+| `nexum-app` | `nexum-app` | `on ~nexum:* -@all +@read +@write +@keyspace +@scripting +@transaction +@connection -keys -scan -randomkey -restore -migrate -sort` | `nexum-app` | Usuario de aplicación; ACL acotada al prefijo `nexum:*`. |
+| `nexum-default-off` | `default` | `off ~* -@all` | `nexum-app` | Usuario deshabilitado que neutraliza el `default` **dentro del grupo efectivo**. |
 
-| Comando | Resultado | Consecuencia |
+La lectura demuestra un hecho que no se debe suavizar: **existen dos identidades con `+@all` en la cuenta**
+(`default` y `default.iam-user`). Ninguna de las dos está en el grupo `nexum-app` que usa el clúster, pero siguen
+existiendo y son un riesgo residual.
+
+## 3. Grupos observados
+
+| Grupo | Usuarios | Uso |
 |---|---|---|
-| `aws elasticache describe-users --region us-east-2 --profile nexum` | `permission.rejected` de la capa de permisos de OpenCode (no de AWS). | No se pudo releer la lista de usuarios ni su `access_string` en esta sesión. |
-| `aws elasticache describe-user-groups --region us-east-2 --profile nexum` | `permission.rejected` de la capa de permisos de OpenCode (no de AWS). | No se pudo releer la composición del grupo en esta sesión. |
+| `default.iam-user-group` | `default.iam-user` | **No** es el grupo del clúster. |
+| `nexum-app` | `nexum-app`, `nexum-default-off` | **Grupo efectivo del clúster** `nexum-h08i-redis`. |
 
-Estos comandos **no** están en la allowlist local (`opencode.json`) y no se eludieron con `aws.exe`, otro perfil,
-otra región ni una regla temporal. El detalle de usuarios y ACL se sostiene con:
+El grupo `nexum-app` contiene exactamente las dos identidades previstas por la IaC: la aplicación y el `default`
+deshabilitado. El clúster usa ese grupo. El grupo `default.iam-user-group` no está asociado al clúster, pero su
+existencia con un usuario `+@all` debe evaluarse antes de considerarlo inocuo.
 
-- la verificación manual del Scrum Master del 2026-11-28: usuarios y grupos `nexum-app` configurados y
-  `default` deshabilitado;
-- la IaC versionada `infra/terraform/modules/redis/main.tf`;
-- las pruebas de contrato `tests/infra/terraform/test_redis_contrato.py`.
+## 4. ACL efectiva: configuración y ejecución
 
-## 3. Configuración declarada (fuente de verdad del diseño)
+La ACL configurada para `nexum-app` concede lectura, escritura, espacio de claves, scripting, transacciones y
+conexión; niega explícitamente `KEYS`, `SCAN`, `RANDOMKEY`, `RESTORE`, `MIGRATE` y `SORT`. La denegación de
+`SCAN` es la que E014 trata como `ErrCacheScanDenegado` para no bloquear una purga ya verificada.
 
-Del módulo `infra/terraform/modules/redis/main.tf`:
+**Lo que está verificado:** la cadena de acceso configurada en AWS para `nexum-app` y el `off ~* -@all` de
+`nexum-default-off` dentro del grupo efectivo.
 
-| Elemento | Valor declarado |
-|---|---|
-| Usuario de aplicación | `user_id="${proyecto}-app"`, `user_name="${proyecto}-app"`, autenticación por contraseña. |
-| ACL de aplicación | `on ~nexum:* -@all +@read +@write +@keyspace +@scripting +@transaction +@connection -keys -scan -randomkey -restore -migrate -sort` |
-| Usuario `default` | `user_name="default"`, `access_string="off ~* -@all"`, sin contraseña; `lifecycle.ignore_changes = [authentication_mode]`. |
-| Grupo de usuarios | `user_group_id="${proyecto}-app"` con exactamente `aplicacion` y `default_deshabilitado`. |
-| Clúster | `user_group_ids = [aws_elasticache_user_group.aplicacion.user_group_id]`, `at_rest_encryption_enabled=true`, `transit_encryption_enabled=true`. |
-| Backups | `snapshot_retention_limit=0`; Redis es caché y DynamoDB es la fuente de verdad. |
+**Lo que no está verificado:** que la aplicación, conectada con su contraseña, solo pueda ejecutar los comandos
+permitidos. Para eso hacen falta `ACL LIST`, `ACL WHOAMI`, `ACL LOG` o una prueba de comandos desde dentro de la
+VPC; no se ejecutó y no se lee la contraseña.
 
-La ACL concede lectura, escritura, espacio de claves, scripting, transacciones y conexión; niega explícitamente
-`KEYS`, `SCAN`, `RANDOMKEY`, `RESTORE`, `MIGRATE` y `SORT`. La denegación de `SCAN` es la que E014 trata como
-`ErrCacheScanDenegado` para no bloquear una purga ya verificada; no se habilita `SCAN` ni se cambia el ACL.
+## 5. Riesgo residual y mitigaciones
 
-## 4. ACL efectiva: qué se puede y qué no se puede verificar desde fuera
+| Elemento | Hecho | Riesgo | Mitigación actual | Qué falta para cerrarlo |
+|---|---|---|---|---|
+| `default` global | `on ~* +@all`, no borrable | Acceso total si se usara o se añadiera a un grupo | No está en `nexum-app`; el clúster usa solo ese grupo; SG solo backend; TLS; sin endpoint público | No se puede borrar `default`; mantenerlo fuera de todo grupo del clúster y verificar que no se pueda autenticar. |
+| `default.iam-user` | `on ~* +@all`, en `default.iam-user-group` | Grupo con acceso total no asociado hoy; si se acopla al clúster, acceso total | El clúster no usa `default.iam-user-group`; SG/TLS/red privada | Evaluar su necesidad y borrarlo o restringirlo; si se conserva, impedir que se acople al clúster y monitorizarlo. |
+| `nexum-default-off` | UserName `default`, `off ~* -@all`, en `nexum-app` | Ninguno efectivo si el grupo es el único del clúster | Está deshabilitado y neutraliza el `default` dentro del grupo | Verificar en runtime que el `default` global no autentica en el clúster. |
+| `nexum-app` | ACL acotada a `nexum:*` | Ejecución indebida de comandos permitidos o fuga de credencial | ACL, TLS, SG solo backend, red privada | Prueba de comandos permitidos/denegados desde dentro de la VPC y `ACL LOG`. |
 
-### Verificable desde fuera de la VPC
+**Conclusión del riesgo:** el `default` está **neutralizado en el grupo efectivo**, pero **no eliminado**. Existen
+dos identidades globales de acceso total no asociadas al clúster (`default`, `default.iam-user`). El riesgo se
+mitiga por aislamiento de red, TLS y asociación al grupo `nexum-app`, pero **no está cerrado**.
 
-- Que el grupo de replicación referencia el grupo de usuarios `nexum-app`.
+## 6. Lo que se puede y no se puede verificar desde fuera de la VPC
+
+### Verificable
+
+- Que el grupo de replicación referencia `nexum-app`.
 - Que TLS en tránsito y cifrado en reposo están habilitados.
 - Motor, versión, tipo de nodo, AZ, estado y modo Multi-AZ.
-- Que no hay endpoint público ni exposición a Internet en la configuración visible (el clúster está en
-  subredes privadas y el SG solo admite el backend).
+- La lista de usuarios y sus `access_string` (lectura del Scrum Master).
+- La composición de los grupos y el grupo usado por el clúster (lectura del Scrum Master).
 
-### No verificable desde fuera de la VPC
+### No verificable sin acceso dentro de la VPC
 
-| Comprobación | Por qué no se puede | Estado |
+| Comprobación | Por qué | Estado |
 |---|---|---|
-| `ACL LIST`, `ACL WHOAMI`, `ACL CAT`, `ACL LOG` reales | Requieren conectar al clúster con la contraseña de `nexum-app`; el secreto no se lee y no hay bastión ni agente SSM. | `NOT_VERIFIED` |
-| Que el usuario `default` esté realmente deshabilitado en runtime | La API puede normalizar `no-password-required` a `no-password`; el control real es `off ~* -@all`. El efecto se probaría con `ACL WHOAMI`/`AUTH` dentro de la VPC. | `DESIGN_ONLY` |
-| Que la aplicación solo emita comandos permitidos | Los tests y el análisis estático cubren el código, pero no observan `ACL LOG` ni el tráfico real. | `DESIGN_ONLY` |
-| Versión y cifrado TLS negociados | Solo se observa el flag del servicio, no el handshake desde el cliente. | `NOT_VERIFIED` |
-| Autenticación correcta de `nexum-app` | Exige la contraseña RBAC, que no se expone ni se lee. | `NOT_VERIFIED` |
-| Persistencia de claves/valores y TTL reales | Requiere comandos de lectura dentro de la VPC; además los datos son de usuarios y no se consultan. | `NOT_VERIFIED` |
+| `ACL LIST`, `ACL WHOAMI`, `ACL CAT`, `ACL LOG` reales | Requieren conectar con la contraseña de `nexum-app`; no se lee el secreto y no hay bastión/SSM. | `NOT_VERIFIED` |
+| Que `default` global no pueda autenticar en el clúster | Requiere una prueba de conexión real con y sin credencial. | `NOT_VERIFIED` |
+| Que `default.iam-user` no esté acoplado indirectamente | Requiere revisar asociaciones y probar autenticación. | `NOT_VERIFIED` |
+| Versión y cifrado TLS negociados | Solo se observa el flag del servicio. | `NOT_VERIFIED` |
+| Comandos reales de la aplicación | Requiere `ACL LOG` o instrumentación dentro de la VPC. | `NOT_VERIFIED` |
 
-## 5. Conclusión
+## 7. Conclusión
 
-- **Acople RBAC, TLS y cifrado en reposo: `VERIFIED_AWS`** con las dos lecturas de esta sesión.
-- **Composición del grupo y `default` deshabilitado: `VERIFIED_AWS_SM`** (lectura manual del Scrum Master) y
-  respaldada por IaC/pruebas, no releída aquí por la política local.
-- **ACL efectiva dentro de la VPC: `DESIGN_ONLY` / `NOT_VERIFIED`**. No se declara “RBAC verificado de extremo
-  a extremo” ni se afirma que el `default` esté cerrado en runtime sin una prueba dentro de la VPC.
-- **Disponibilidad:** un solo nodo `cache.t4g.micro`, Multi-AZ deshabilitado. Es una limitación de
-  disponibilidad, no de protección de datos; no se presenta como alta disponibilidad.
+- **Acople RBAC, TLS, cifrado en reposo y ACL configurada: `VERIFIED_AWS`/`VERIFIED_AWS_SM`.**
+- **Composición del grupo efectivo: `VERIFIED_AWS_SM`**; el clúster usa `nexum-app`.
+- **`default` neutralizado en el grupo efectivo, no eliminado.**
+- **Riesgo residual abierto:** dos identidades globales `on ~* +@all` (`default`, `default.iam-user`) fuera del
+  grupo del clúster; `default` no se puede borrar. Se debe evaluar `default.iam-user` y verificar la
+  autenticación desde dentro de la VPC.
+- **Ejecución real de la ACL: `NOT_VERIFIED`.** No se declara RBAC verificado de extremo a extremo.
+- **Disponibilidad:** un solo nodo `cache.t4g.micro`, Multi-AZ deshabilitado; es una limitación de disponibilidad,
+  no de protección de datos.
