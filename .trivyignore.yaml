@@ -22,18 +22,6 @@ misconfigurations:
       ACEPTADO_CON_LIMITE en el Gate I-070 y su matriz de state; sin revocación
       criptográfica inmediata.
 
-  - id: AWS-0011
-    paths:
-      - "modules/balanceo/main.tf"
-    expired_at: 2026-12-02T00:00:00Z
-    statement: >-
-      RFC-006-EXCEPCION_WAF_I030 APROBADA el 2026-11-08 con
-      APRUEBO_RFC_006_WAF_TEMPORAL. Aceptación TEMPORAL del riesgo HIGH de operar
-      CloudFront sin WAF: coste WAF no presupuestado en I-000, controles
-      compensatorios existentes, caducidad 2026-12-02 o Gate de despliegue AWS.
-      No autoriza desplegar AWS ni implementar WAF. Al caducar, Trivy vuelve a
-      fallar y se requiere nueva decisión humana.
-
   - id: AWS-0132
     paths:
       - "modules/secretos/main.tf"
