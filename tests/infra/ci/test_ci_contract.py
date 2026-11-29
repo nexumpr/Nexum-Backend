@@ -111,7 +111,11 @@ class DisparadoresYPermisos(unittest.TestCase):
         self.assertNotIn("pull_request_target", self.texto)
         # La unica ampliacion es leer los artefactos del propio run para el gate.
         self.assertNotIn("actions: write", self.texto)
-        self.assertNotIn("id-token: write", self.texto)
+        # La atestacion SLSA exige id-token/attestations, pero SOLO en los jobs
+        # que publican el binario y el SBOM. El bloque global no los concede.
+        cabeza = self.texto.split("jobs:", 1)[0]
+        self.assertNotIn("id-token", cabeza)
+        self.assertNotIn("attestations", cabeza)
 
     def test_sin_secretos_ni_credenciales_cloud(self) -> None:
         for prohibido in (
@@ -185,6 +189,27 @@ class TrabajosObligatorios(unittest.TestCase):
     def test_cobertura_dominio_umbral_80(self) -> None:
         self.assertIn("cobertura_dominio.py coverage.out --umbral 80", self.bloque)
         self.assertIn("-coverpkg=all", self.bloque)
+
+    def test_atestacion_slsa_solo_en_jobs_publicadores(self) -> None:
+        bloques = _bloques_jobs(self.texto)
+        accion = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+        con_oidc = {
+            job
+            for job, lineas in bloques.items()
+            if "id-token: write" in "\n".join(lineas)
+        }
+        self.assertEqual(con_oidc, {"calidad", "cadena-suministro"})
+        for job in con_oidc:
+            texto = "\n".join(bloques[job])
+            self.assertIn("attestations: write", texto, job)
+            self.assertIn(accion, texto, job)
+        self.assertIn("dist/nexum-backend-linux-arm64", "\n".join(bloques["calidad"]))
+        self.assertIn("sbom.spdx.json", "\n".join(bloques["cadena-suministro"]))
+        self.assertIn("Atestiguar procedencia", self.texto)
+        # No se otorga contents:write ni se usa GitHub como fuente de permisos
+        # de despliegue; la atestacion es de cadena de suministro, no de AWS.
+        self.assertNotIn("contents: write", self.texto)
+        self.assertNotIn("configure-aws-credentials", self.texto)
 
     def test_seguridad_sin_exclusiones_y_dependencias(self) -> None:
         self.assertIn("go mod verify", self.bloque)
@@ -529,6 +554,39 @@ class EscaneoIaCReal(unittest.TestCase):
         tramo = self.bloque[inicio:fin]
         for prohibido in ("secrets.", "AWS_ACCESS_KEY", "AWS_SECRET", "configure-aws-credentials", "id-token"):
             self.assertNotIn(prohibido, tramo)
+
+
+class ExcepcionGitleaksDAST(unittest.TestCase):
+    """La excepcion de checksums DAST debe ser minima y no ocultar credenciales."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        texto = _leer(RAIZ / ".gitleaks.toml")
+        cls.bloque = texto.split("Checksums SHA-256 de ZAP")[1].split(
+            "[[rules.allowlists]]"
+        )[0]
+        cls.patron = re.search(r"regexes\s*=\s*\[\s*'''(.*?)'''", cls.bloque).group(1)
+
+    def test_solo_workflow_dast_y_condition_and(self) -> None:
+        self.assertIn('condition = "AND"', self.bloque)
+        self.assertIn(r"^\.github/workflows/dast\.yml$", self.bloque)
+        self.assertNotIn("BASELINE_SHA256", self.bloque)
+
+    def test_fixture_positiva_checksums_oficiales(self) -> None:
+        hex64 = "a" * 64
+        for prefijo in (
+            "ZAP",
+            "OPENAPI_ADDON",
+            "AUTOMATION_ADDON",
+            "COMMONLIB_ADDON",
+            "NETWORK_ADDON",
+        ):
+            self.assertRegex(f"{prefijo}_SHA256: '{hex64}'", self.patron, prefijo)
+
+    def test_fixture_negativa_otra_credencial_sigue_detectandose(self) -> None:
+        hex64 = "a" * 64
+        for nombre in ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "OPENAPI_ADDON_API_KEY"):
+            self.assertNotRegex(f"{nombre}: '{hex64}'", self.patron, nombre)
 
 
 class DocumentosDeGobierno(unittest.TestCase):

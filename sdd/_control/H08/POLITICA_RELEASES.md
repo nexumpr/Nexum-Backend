@@ -96,6 +96,33 @@ El preflight verifica por API que el run es del workflow `.github/workflows/go-b
 `push`, rama `main`, repositorio correcto, `completed/success`, SHA exacto y que existen los artefactos
 `binario-<sha>` y `sbom-spdx-<sha>` en ese run. No se acepta cualquier run verde ni artefactos de PR.
 
+## 2.5 Procedencia de build (SLSA)
+
+Go Backend CI atestigua la procedencia de los artefactos con
+`actions/attest-build-provenance` v4.2.2, fijado por SHA de commit
+(`4d101475d8b20a2381f78447822ac1eab6504dd8`):
+
+- job `calidad`: atestacion del binario ARM64 `dist/nexum-backend-linux-arm64` y de
+  `dist/binario.sha256` con `subject-path`;
+- job `cadena-suministro`: atestacion del SBOM `sbom.spdx.json` del mismo run.
+
+Los permisos `id-token: write` y `attestations: write` se conceden **solo** en esos dos
+jobs; el bloque global conserva `contents: read` y `actions: read`. Esta identidad OIDC
+es de GitHub para firmar la atestacion y **no tiene relacion** con el OIDC de AWS ni con
+el SCP `p-ys0pa0u8` que bloquea el despliegue: no se mezclan ni se usan como sustituto.
+
+Verificacion manual reproducible:
+
+```bash
+gh attestation verify dist/nexum-backend-linux-arm64 --repo nexumpr/Nexum-Backend
+gh attestation verify sbom.spdx.json --repo nexumpr/Nexum-Backend
+```
+
+El CD asistido **no debe publicar** un binario ni un SBOM sin verificar antes su
+atestacion contra el repositorio y el SHA del run. La incorporacion de esa comprobacion
+al preflight de `cd-backend.yml` requiere su propio Gate; hasta entonces el estado es
+`CD_ATTESTATION_PREFLIGHT = PENDIENTE_DE_IMPLEMENTAR` y no se declara verificado en AWS.
+
 ## 3. Separación de responsabilidades
 
 - **Aplicación:** este workflow (ASG instance refresh + verificación HTTP + rollback).
