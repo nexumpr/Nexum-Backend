@@ -6,7 +6,7 @@
 | Rama | `feat/h09-waf-tls` (worktree `h09-waf`) |
 | Base | `origin/main` `1aec0932743da3e9f9975b0d61130613970b4544` |
 | Autorizaciones | `APRUEBO_CONTINUACION_INTEGRAL_H09_90`, `APRUEBO_IMPLEMENTACION_WAF_H09_CONDICIONAL`, `APRUEBO_PREPARACION_TERRAFORM_PLAN_H09`, `APRUEBO_LECTURAS_AWS_H09` |
-| Estado | **CÓDIGO_DECLARADO — NO_APLICADO** · `AWS_NOT_RUN` · `WAF_ACTIVO_EN_AWS=NO` · `TLS_MINIMO_EFECTIVO=TLSv1` |
+| Estado | **CÓDIGO_DECLARADO — NO_APLICADO** · `AWS_NOT_RUN` · `WAF_ACTIVO_EN_AWS=NO` · `TLS_MINIMO_EFECTIVO=TLSv1` · `TLS_1_2_VIABLE=NO` |
 | No autoriza | `terraform apply/destroy/import/state`, instance refresh, merge, compra de dominio, cambio de la URL de Android |
 
 ## 1. Evidencia AWS (solo lectura, 2026-11-28)
@@ -17,14 +17,17 @@
 | `aws cloudfront list-distributions` | distribución `E3J7HPH5LEDS3L`, `d2lpmqy5w6x9es.cloudfront.net`; **`WebACLId=""`**; `Aliases.Quantity=0`; `ViewerCertificate` ausente (certificado por defecto); `redirect-to-https`; `HTTP2`; `GeoRestriction=none` | ejecutada |
 | `aws iam simulate-principal-policy` (`us-east-1`, `aws:RequestedRegion=us-east-1`) | `wafv2:CreateWebACL`, `AssociateWebACL`, `GetWebACL`, `UpdateWebACL`, `DeleteWebACL`, `TagResource`, `PutLoggingConfiguration`, `ListWebACLs`, `cloudfront:UpdateDistribution`, `GetDistributionConfig` → **allowed**, `OrganizationsDecisionDetail=true` | ejecutada |
 | `aws iam simulate-principal-policy` (`us-east-2`) | `wafv2:CreateWebACL`, `AssociateWebACL` → **allowed**, `OrganizationsDecisionDetail=true` | ejecutada |
-| `aws wafv2 list-web-acls --scope CLOUDFRONT --region us-east-1` | **BLOQUEADA por la política de herramientas** (`aws *` = deny; no hay regla para `wafv2`). No es un fallo de AWS | `permission.rejected` |
-| `aws wafv2 list-web-acls --scope REGIONAL` | **BLOQUEADA** por la misma razón | `permission.rejected` |
-| `aws acm list-certificates --region us-east-1` | **BLOQUEADA** por la misma razón | `permission.rejected` |
-| `aws route53 list-hosted-zones` | **BLOQUEADA** por la misma razón | `permission.rejected` |
+| `aws wafv2 list-web-acls --scope CLOUDFRONT --region us-east-1` | **`[]`** — no existe ninguna WebACL global | ejecutada (excepción de lectura aprobada) |
+| `aws wafv2 list-web-acls --scope REGIONAL --region us-east-2` | **`[]`** — no existe ninguna WebACL regional | ejecutada (excepción de lectura aprobada) |
+| `aws acm list-certificates --region us-east-1` | **`[]`** — no hay certificados ACM | ejecutada (excepción de lectura aprobada) |
+| `aws route53 list-hosted-zones` | **`[]`** — no hay ninguna zona hospedada | ejecutada (excepción de lectura aprobada) |
+| `aws cloudfront get-distribution-config` | `MinTLS=TLSv1`, `CloudFrontDefaultCertificate=true`, `Aliases.Quantity=0`, `WebACLId=""`, origen `nexum-h08i-alb-privado` | ejecutada (excepción de lectura aprobada) |
 
-Consecuencia: la **disponibilidad de WAF** está verificada por simulación IAM+SCP (allowed en ambos
-scopes), pero **no** por lectura directa del servicio. La existencia de certificados/zonas DNS queda
-`NOT_VERIFIED`.
+Consecuencia verificada:
+
+1. **WAF:** no hay WebACL en ningún scope; el código la declara y **no** está aplicada.
+2. **TLS:** no hay certificado ACM ni zona DNS. **La ruta ACM/TLS 1.2 no es viable en esta cuenta**
+   sin comprar un dominio, lo que está prohibido por la autorización vigente.
 
 ## 2. Decisión WAF: scope CLOUDFRONT (regional soportado)
 
@@ -72,39 +75,41 @@ La distribución usa el **certificado por defecto** de CloudFront y no tiene ali
 AWS fija la security policy en **TLSv1** y no permite `TLSv1.2_2021`. El origen (ALB) es HTTP privado
 por D2. Por tanto, el mínimo TLS del servicio público es **TLSv1**.
 
-### 4.2 Titularidad de `nexum.finance`
+### 4.2 Titularidad de `nexum.finance` — NO VIABLE EN ESTA CUENTA
 
-- El issuer JWT del proyecto es `https://api.nexum.finance` (`internal/infrastructure/security/token.go`),
-  pero **es una cadena configurada por la aplicación**, no una prueba de control del dominio.
-- `sdd/02-infraestructura/I-030-balanceo-https/{spec,plan,tasks,checklist}.md` y
-  `RFC-005-ENMIENDA_I030_TLS_D2.md` ratifican expresamente **sin dominio propio, sin ACM y sin Route 53**.
-- `infra/finops/ADR_COSTO_CERO_I000.md` y `MATRIZ_COSTOS_SERVICIOS_I000.md` registran «no hay dominio
-  propio».
-- Las lecturas de ACM y Route 53 están bloqueadas por la política de herramientas.
+Hechos verificados (lecturas del 2026-11-28):
 
-**Conclusión:** no hay evidencia de que el responsable controle `nexum.finance`. No se solicita
-certificado, no se compra dominio y **no se declara TLS 1.2**.
+- `aws acm list-certificates --region us-east-1` → **`[]`** (ningún certificado).
+- `aws route53 list-hosted-zones` → **`[]`** (ninguna zona hospedada).
+- CloudFront `E3J7HPH5LEDS3L`: `CloudFrontDefaultCertificate=true`, `Aliases.Quantity=0`, `MinTLS=TLSv1`.
 
-### 4.3 Ruta condicionada (código, deshabilitada)
+No existe, por tanto, ningún dominio bajo control del responsable en esta cuenta. El issuer JWT
+`https://api.nexum.finance` (`internal/infrastructure/security/token.go`) es una **cadena configurada por
+la aplicación**, no una prueba de control del dominio. `sdd/02-infraestructura/I-030-balanceo-https/` y
+`RFC-005-ENMIENDA_I030_TLS_D2.md` ratifican expresamente el diseño sin dominio, sin ACM y sin Route 53.
 
-`modules/balanceo` admite:
+**Conclusión:** emitir un certificado ACM y fijar `TLSv1.2_2021` exigiría **comprar un dominio**, lo que
+está prohibido por la autorización vigente. La ruta ACM/TLS 1.2 queda **NO VIABLE EN ESTA CUENTA**, no
+«pendiente de verificar». No se solicita certificado, no se compra dominio y **no se declara TLS 1.2**.
+
+### 4.3 Código ACM condicionado (dormido, no es una solución disponible)
+
+`modules/balanceo` conserva la rama ACM para no cerrar el diseño si el responsable aportara en el futuro
+un dominio ya controlado. **No se presenta como solución**: en esta cuenta nunca se activa.
 
 | Variable | Defecto | Efecto |
 |---|---|---|
-| `certificado_acm_arn` | `""` | Con valor, la distribución usa certificado ACM (us-east-1) y `minimum_protocol_version` |
+| `certificado_acm_arn` | `""` | Con valor, la distribución usaría certificado ACM (us-east-1) y `minimum_protocol_version` |
 | `dominios_alternativos` | `[]` | Alias cubiertos por el certificado |
 | `minimum_protocol_version` | `TLSv1.2_2021` | Sólo se aplica con certificado propio |
 
 Preconditions: sin certificado no se admiten alias; el certificado debe ser ACM de `us-east-1`; con
 certificado debe haber al menos un alias; el mínimo TLS sólo puede ser de la familia `TLSv1.2_*`.
 
-**Para habilitarlo** se exige un Gate con: (a) prueba de control del dominio (zona DNS real), (b)
-certificado ACM emitido y validado en us-east-1 que cubra **todos** los alias, (c) verificación empírica
-de que `https://d2lpmqy5w6x9es.cloudfront.net` **sigue sirviendo** con certificado válido y negociación
-correcta para Android, y (d) confirmación de que el mínimo TLS del dominio por defecto mejora. El punto
-(c) no está demostrado: la documentación de CloudFront no aclara de forma inequívoca qué certificado y
-qué security policy se aplican al nombre `*.cloudfront.net` cuando la distribución tiene certificado
-propio. **No se asume**: se comprueba antes de aplicar.
+La rama permanece **deshabilitada por defecto** y no altera la URL de Android. Para activarla haría falta
+un dominio adquirido o aportado por el responsable, certificado emitido y validado en us-east-1 que cubra
+**todos** los alias, verificación empírica de que `https://d2lpmqy5w6x9es.cloudfront.net` sigue sirviendo
+con certificado válido y un Gate humano. Nada de eso está autorizado hoy.
 
 ### 4.4 Controles compensatorios reales (presentes)
 
@@ -166,8 +171,8 @@ Ningún rollback requiere `instance refresh` ni cambia la URL de Android. Todos 
 
 ## 8. Lo que queda bloqueado
 
-- `terraform apply` (WAF, HSTS, deletion protection y TLS condicionado no están en AWS).
+- `terraform apply` (WAF, HSTS y deletion protection no están en AWS).
 - `terraform plan` con el tfvars de custodia (requiere Gate de plan y sesión válida).
 - Transición `count → block` (Gate propio con métricas reales).
-- Habilitar TLS 1.2 (dominio + ACM + verificación empírica).
-- Cualquier lectura `wafv2`/`acm`/`route53` (política de herramientas).
+- **TLS 1.2: NO VIABLE EN ESTA CUENTA** — exigiría comprar un dominio, prohibido. El código ACM queda
+  dormido y no se presenta como solución.

@@ -123,15 +123,19 @@ class ModuloWaf(unittest.TestCase):
 
     def test_reglas_declaradas(self) -> None:
         cuerpo = self.recursos[("aws_wafv2_web_acl", "principal")]
-        # Rate-based: nombre y prioridad
-        self.assertIn('name     = "rate-limit-ip"', cuerpo)
+        # Rate-based declarada en el recurso, con su nombre y su statement.
+        self.assertRegex(cuerpo, r'name\s*=\s*"rate-limit-ip"')
         self.assertIn("rate_based_statement", cuerpo)
-        # Reglas administradas exactas, sin inventar nombres
-        self.assertIn("AWSManagedRulesCommonRuleSet", cuerpo)
-        self.assertIn("AWSManagedRulesKnownBadInputsRuleSet", cuerpo)
+        # Las reglas administradas viven en `locals.reglas_gestionadas` y el
+        # recurso las instancia con `rule.value.nombre`; no se acepta otro catálogo.
+        nombres = sorted(set(re.findall(r'"(AWSManagedRules[A-Za-z]+)"', self.main)))
+        self.assertEqual(
+            nombres,
+            ["AWSManagedRulesCommonRuleSet", "AWSManagedRulesKnownBadInputsRuleSet"],
+        )
+        self.assertIn("managed_rule_group_statement", cuerpo)
+        self.assertRegex(cuerpo, r'name\s*=\s*rule\.value\.nombre')
         self.assertIn('vendor_name = "AWS"', cuerpo)
-        self.assertNotIn("AWSManagedRulesAmazonIpReputationList", cuerpo)
-        self.assertNotIn("AWSManagedRulesBotControlRuleSet", cuerpo)
 
     def test_modo_count_por_defecto(self) -> None:
         self.assertRegex(self.variables["modo"], r'default\s*=\s*"count"')
@@ -266,7 +270,8 @@ class EntornoH08I(unittest.TestCase):
     def test_asociacion_cloudfront_y_regional(self) -> None:
         modulo_balanceo = bloque(self.main, 'module "balanceo"')
         self.assertIn('var.waf_habilitado && var.waf_scope == "CLOUDFRONT" ? module.waf.arn : ""', modulo_balanceo)
-        self.assertIn("proteccion_borrado_alb = var.alb_proteccion_borrado", modulo_balanceo)
+        # terraform fmt alinea los `=`; se acepta cualquier espaciado.
+        self.assertRegex(modulo_balanceo, r"proteccion_borrado_alb\s*=\s*var\.alb_proteccion_borrado")
         asociacion = recursos(self.main)[("aws_wafv2_web_acl_association", "alb")]
         attrs = atributos(asociacion)
         self.assertEqual(attrs.get("count"), 'var.waf_habilitado && var.waf_scope == "REGIONAL" && var.desplegar_aplicacion ? 1 : 0')
