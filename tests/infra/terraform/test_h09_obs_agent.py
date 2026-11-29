@@ -32,6 +32,12 @@ class CloudWatchAgent(unittest.TestCase):
         self.assertIn("systemctl restart amazon-cloudwatch-agent", plantilla)
         self.assertIn("systemctl is-active --quiet amazon-cloudwatch-agent", plantilla)
 
+    def test_fallo_del_agente_no_es_fatal(self) -> None:
+        plantilla = _leer(MODULO / "user-data.sh.tftpl")
+        self.assertIn("if instalar_agente; then", plantilla)
+        self.assertIn("WARN: CloudWatch agent no activo; el backend continua", plantilla)
+        self.assertNotIn('|| fail "no se pudo instalar amazon-cloudwatch-agent"', plantilla)
+
     def test_stream_por_instance_id_con_imdsv2(self) -> None:
         plantilla = _leer(MODULO / "user-data.sh.tftpl")
         self.assertIn("X-aws-ec2-metadata-token", plantilla)
