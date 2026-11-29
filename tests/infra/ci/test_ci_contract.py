@@ -562,7 +562,7 @@ class ExcepcionGitleaksDAST(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         texto = _leer(RAIZ / ".gitleaks.toml")
-        cls.bloque = texto.split("Checksums oficiales de ZAP y add-ons")[1].split(
+        cls.bloque = texto.split("Checksums SHA-256 de ZAP")[1].split(
             "[[rules.allowlists]]"
         )[0]
         cls.patron = re.search(r"regexes\s*=\s*\[\s*'''(.*?)'''", cls.bloque).group(1)
