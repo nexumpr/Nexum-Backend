@@ -90,6 +90,75 @@ variable "observabilidad_version_esperada" {
   }
 }
 
+# --- H09-2/H09-3: agente CloudWatch y notificacion SNS ----------------------
+
+variable "habilitar_cloudwatch_agent" {
+  description = <<-EOT
+    Instala el CloudWatch agent con un RPM pinneado (agents/cloudwatch-agent.lock.json).
+    false por defecto: el plan vigente no cambia hasta el Gate de apply. Al pasar a
+    true se exigen `agente_cloudwatch_ruta_local` y el objeto en el bucket.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "agente_cloudwatch_ruta_local" {
+  description = "Ruta local (CUSTODIA, fuera del repositorio) del RPM ARM64 oficial. Vacia = no se publica."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.agente_cloudwatch_ruta_local == "" || can(regex("\\.rpm$", var.agente_cloudwatch_ruta_local))
+    error_message = "La ruta del RPM debe terminar en .rpm o quedar vacia."
+  }
+}
+
+variable "email_alertas" {
+  description = "Destinatario de las alarmas SNS. Solo en tfvars de custodia; nunca se versiona. Vacio = sin suscripcion."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.email_alertas == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}$", var.email_alertas))
+    error_message = "email_alertas debe estar vacio o ser una direccion con formato basico."
+  }
+}
+
+variable "habilitar_notificaciones_alarmas" {
+  description = "Crea SNS + CMK y conecta alarm_actions/ok_actions (RFC-007)."
+  type        = bool
+  default     = true
+}
+
+variable "habilitar_kms_alertas" {
+  description = "Cifra el topic SNS con una CMK propia. No se admite SNS sin cifrar."
+  type        = bool
+  default     = true
+}
+
+variable "umbral_latencia_p95_segundos" {
+  description = "p95 de TargetResponseTime (ALB) que dispara A9."
+  type        = number
+  default     = 2.5
+
+  validation {
+    condition     = var.umbral_latencia_p95_segundos > 0
+    error_message = "umbral_latencia_p95_segundos debe ser > 0."
+  }
+}
+
+variable "umbral_ses_bounces" {
+  description = "Rebotes SES (Sum) en 15 minutos que disparan A10."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.umbral_ses_bounces >= 1
+    error_message = "umbral_ses_bounces debe ser >= 1."
+  }
+}
+
 # --- Egreso FCM/OAuth: NAT Gateway 1 AZ (deshabilitado por defecto) ---------
 
 variable "habilitar_egreso_fcm" {

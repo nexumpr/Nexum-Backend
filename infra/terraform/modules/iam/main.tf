@@ -143,6 +143,22 @@ locals {
     }
   ] : []
 
+  # H09-2: el RPM del CloudWatch agent es un objeto exacto y versionado. Se
+  # concede GetObject sin ListBucket y sin comodines de bucket o de prefijo.
+  agent_statement = length(var.agent_object_arns) > 0 ? [
+    {
+      Sid      = "ReadOnlyCloudWatchAgentPackage"
+      Effect   = "Allow"
+      Action   = ["s3:GetObject"]
+      Resource = var.agent_object_arns
+      Condition = {
+        Bool = {
+          "aws:SecureTransport" = "true"
+        }
+      }
+    }
+  ] : []
+
   # I-110 debe definir grupos/sink antes de conceder escritura de logs. El módulo
   # no inventa log group, namespace ni acción global `cloudwatch:PutMetricData`.
   logs_statement = length(var.cloudwatch_log_group_arns) > 0 ? [
@@ -177,6 +193,7 @@ locals {
       local.ddb_statement_describe,
       local.ddb_statement_indices,
       local.artifact_statement,
+      local.agent_statement,
       local.logs_statement
     )
   }
@@ -243,6 +260,7 @@ resource "terraform_data" "iam_preconditions" {
     apply_role      = var.enable_apply_oidc_role
     apply_protected = var.apply_environment_protected
     artifacts       = var.artifact_object_arns
+    agent_objects   = var.agent_object_arns
     log_groups      = var.cloudwatch_log_group_arns
   }
 
@@ -279,6 +297,14 @@ resource "terraform_data" "iam_preconditions" {
         can(regex("^arn:aws:logs:[a-z0-9-]+:[0-9]{12}:log-group:[^*]+$", arn)) && !strcontains(arn, "*")
       ])
       error_message = "Log groups deben ser ARN exactos; el módulo añadirá sólo el sufijo de streams."
+    }
+
+    precondition {
+      condition = alltrue([
+        for arn in var.agent_object_arns :
+        can(regex("^arn:aws:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/agents/cloudwatch/[0-9A-Za-z._-]+/amazon-cloudwatch-agent\\.rpm$", arn)) && !strcontains(arn, "*")
+      ])
+      error_message = "agent_object_arns debe contener solo el ARN exacto del RPM del agente, sin wildcards."
     }
   }
 }

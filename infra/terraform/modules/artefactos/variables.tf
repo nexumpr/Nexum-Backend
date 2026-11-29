@@ -47,3 +47,37 @@ variable "gestor_iac_arn" {
   type        = string
   default     = ""
 }
+
+# --- H09-2: paquete del CloudWatch agent -----------------------------------
+#
+# El RPM oficial se custodia FUERA del repositorio y se publica con Terraform en
+# `agents/cloudwatch/<version>/amazon-cloudwatch-agent.rpm`. La ruta local queda
+# vacia por defecto: sin ruta no se crea el objeto y el plan actual no cambia.
+
+variable "agente_cloudwatch_ruta_local" {
+  description = "Ruta local (fuera del repositorio) del RPM ARM64 oficial. Vacia = no se publica el objeto."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.agente_cloudwatch_ruta_local == "" || can(regex("\\.rpm$", var.agente_cloudwatch_ruta_local))
+    error_message = "La ruta del RPM debe terminar en .rpm o quedar vacia."
+  }
+}
+
+variable "agente_cloudwatch_clave" {
+  description = "Clave S3 versionada del RPM, p.ej. agents/cloudwatch/1.300075.0b2061/amazon-cloudwatch-agent.rpm"
+  type        = string
+  default     = ""
+}
+
+variable "agente_cloudwatch_sha256_base64" {
+  description = "SHA-256 en base64 del RPM (mismo formato que filebase64sha256), fijado en el lock."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.agente_cloudwatch_sha256_base64 == "" || can(regex("^[A-Za-z0-9+/]{43}=$", var.agente_cloudwatch_sha256_base64))
+    error_message = "agente_cloudwatch_sha256_base64 debe estar vacio o ser un SHA-256 en base64 (44 caracteres)."
+  }
+}
