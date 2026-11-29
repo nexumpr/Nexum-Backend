@@ -68,11 +68,18 @@ class AlarmasYPresupuesto(unittest.TestCase):
         for runbook in ("#A1", "#A2", "#A3", "#A4", "#A5", "#A6", "#A7", "#A8"):
             self.assertIn(f"MATRIZ_METRICAS_ALERTAS.md{runbook}", self.main)
 
-    def test_notificacion_bloqueada_por_coste_cmk(self) -> None:
-        self.assertNotIn(("aws_sns_topic", "alertas"), self.r)
-        self.assertNotIn("alarm_actions", self.main)
-        self.assertIn('"NOT_CONFIGURED_BLOCKED_RFC007_SNS_KMS"', _leer(MODULO / "outputs.tf"))
-        self.assertIn("RFC007", _leer(MODULO / "outputs.tf"))
+    def test_notificacion_sns_con_cmk_y_acciones(self) -> None:
+        # RFC-007 APROBADA: SNS + CMK + accion de alarma. El email real NUNCA
+        # esta en el repositorio: variable sin default, sensitive, desde tfvars.
+        self.assertIn(("aws_sns_topic", "alertas"), self.r)
+        self.assertIn(("aws_kms_key", "alertas"), self.r)
+        self.assertIn(("aws_sns_topic_subscription", "email"), self.r)
+        self.assertIn("alarm_actions = local.acciones_alarma", self.main)
+        self.assertIn("ok_actions    = local.acciones_ok", self.main)
+        self.assertNotIn("NOT_CONFIGURED_BLOCKED_RFC007_SNS_KMS", _leer(MODULO / "outputs.tf"))
+        variable = self.vars.split('variable "email_alertas"')[1].split("}")[0]
+        self.assertIn("sensitive   = true", variable)
+        self.assertNotRegex(variable, r"(?m)^\s*default\s*=")
 
     def test_presupuesto_declarativo_sin_sns(self) -> None:
         self.assertIn(("aws_budgets_budget", "mensual"), self.r)
@@ -134,6 +141,11 @@ class DashboardYCableado(unittest.TestCase):
         self.assertIn('source = "../../modules/observabilidad"', self.env)
         self.assertIn("alb_arn          = module.balanceo[0].alb_arn", self.env)
         self.assertIn("target_group_arn = module.balanceo[0].target_group_arn", self.env)
+        self.assertIn("email_alertas            = var.email_alertas", self.env)
+        self.assertIn("email_alertas", _leer(ENV / "variables.tf"))
+        self.assertIn("sensitive   = true", _leer(ENV / "variables.tf"))
+        self.assertRegex(self.env, r"redis_replication_group_id\s*=\s*module\.redis\.replication_group_id")
+        self.assertRegex(self.env, r"dynamodb_table_name\s*=\s*module\.dynamodb\.table_name")
         self.assertIn('output "observabilidad"', self.env)
 
     def test_estado_no_aplicado(self) -> None:

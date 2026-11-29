@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,20 @@ def _ejecutar(comando: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(comando, capture_output=True, text=True, **kwargs)
 
 
+def _gpg_es_msys(gpg: str) -> bool:
+    """El gpg de Git for Windows es MSYS y solo entiende rutas POSIX (/c/...)."""
+    return os.name == "nt" and "/usr/bin/gpg" in gpg.replace("\\", "/").lower()
+
+
+def _ruta_para_gpg(ruta: Path, gpg: str) -> str:
+    texto = str(Path(ruta).resolve())
+    if not _gpg_es_msys(gpg):
+        return texto
+    if len(texto) >= 3 and texto[1] == ":":
+        return "/" + texto[0].lower() + "/" + texto[3:].replace("\\", "/")
+    return texto.replace("\\", "/")
+
+
 def verificar(
     ruta_lock: Path = LOCK_POR_DEFECTO,
     workdir: Path | None = None,
@@ -148,11 +163,24 @@ def verificar(
 
     gnupg = directorio / "gnupg"
     gnupg.mkdir(mode=0o700, exist_ok=True)
-    importacion = runner([gpg, "--batch", "--homedir", str(gnupg), "--import", str(clave)])
+    homedir = _ruta_para_gpg(gnupg, gpg)
+    clave_gpg = _ruta_para_gpg(clave, gpg)
+    rpm_gpg = _ruta_para_gpg(rpm, gpg)
+    firma_gpg = _ruta_para_gpg(firma, gpg)
+    entorno_gpg = dict(os.environ)
+    # MSYS necesita HOME; se aísla en el directorio temporal del trabajo.
+    if os.name == "nt":
+        entorno_gpg.setdefault("HOME", _ruta_para_gpg(directorio, gpg))
+
+    importacion = runner(
+        [gpg, "--batch", "--homedir", homedir, "--import", clave_gpg], env=entorno_gpg
+    )
     if importacion.returncode != 0:
         raise ErrorVerificacion(f"no se pudo importar la clave GPG: {importacion.stderr.strip()[:200]}")
 
-    listado = runner([gpg, "--batch", "--homedir", str(gnupg), "--with-colons", "--fingerprint"])
+    listado = runner(
+        [gpg, "--batch", "--homedir", homedir, "--with-colons", "--fingerprint"], env=entorno_gpg
+    )
     if listado.returncode != 0:
         raise ErrorVerificacion("gpg no pudo listar la clave importada")
     huellas = huella_importada(listado.stdout)
@@ -165,7 +193,8 @@ def verificar(
         raise ErrorVerificacion("la huella oficial no esta entre las claves importadas")
 
     verificacion = runner(
-        [gpg, "--batch", "--homedir", str(gnupg), "--status-fd", "1", "--verify", str(firma), str(rpm)]
+        [gpg, "--batch", "--homedir", homedir, "--status-fd", "1", "--verify", firma_gpg, rpm_gpg],
+        env=entorno_gpg,
     )
     if verificacion.returncode != 0:
         raise ErrorVerificacion(f"firma GPG invalida: {verificacion.stderr.strip()[:300]}")

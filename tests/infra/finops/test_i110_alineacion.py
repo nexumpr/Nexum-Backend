@@ -66,17 +66,27 @@ class AlineacionI110(unittest.TestCase):
         base = [nombre for nombre, bloque in alarmas if not re.search(r"^\s*count\s*=", bloque, re.M)]
         condicionales = [nombre for nombre, bloque in alarmas if "var.redis_replication_group_id" in bloque or "var.dynamodb_table_name" in bloque]
         fcm = [nombre for nombre, bloque in alarmas if "var.habilitar_alarmas_fcm" in bloque]
-        self.assertEqual(len(base), 6, base)
+        self.assertEqual(len(base), 8, base)
         self.assertEqual(len(condicionales), 2, condicionales)
         self.assertEqual(len(fcm), 6, fcm)
-        # I-000 presupuesta 3 alarmas (0.3000 USD). Se declaran 6 base y hasta
-        # 2 condicionales de Redis/DynamoDB (+0.2000) y 6 FCM opt-in (+0.6000):
-        # incremento maximo 0.5000 USD sobre el presupuesto de 3 alarmas.
-        incremental = 0.20 + 0.60 - 0.30
-        self.assertAlmostEqual(incremental, 0.50, places=4)
+        # 10 alarmas previstas por el plan (8 base + 2 condicionales). Cota
+        # conservadora sin asumir el free tier de 10 alarmas: 10 x 0.10 = 1.00
+        # USD/mes; I-000 presupuesta 3 (0.30) -> incremental 0.70.
+        # CMK obligatoria de SNS: 1.00 USD/mes. Total conservador 1.70.
+        incremental_alarmas = 10 * 0.10 - 0.30
+        cmk = 1.00
+        total = incremental_alarmas + cmk
+        self.assertAlmostEqual(total, 1.70, places=4)
         # Margen vigente de I-000 (6.9387 USD) cubre el incremento; no se asume medido.
-        self.assertGreater(6.9387, incremental)
-        self.assertIn("límite de gasto**", self.main + self.vars + _leer(RAIZ / "sdd" / "_control" / "H08" / "MATRIZ_METRICAS_ALERTAS.md"))
+        self.assertGreater(6.9387, total)
+
+    def test_cmk_obligatoria_y_sin_alias_gestionado(self) -> None:
+        # Trivy AWS-0136 exige CMK de cliente en SNS: no se usa alias/aws/sns.
+        self.assertIn('resource "aws_kms_key" "alertas"', self.main)
+        self.assertIn('resource "aws_sns_topic" "alertas"', self.main)
+        self.assertNotIn("alias/aws/sns", self.main)
+        self.assertIn("kms_master_key_id = local.kms_habilitado ? aws_kms_key.alertas[0].arn : null", self.main)
+        self.assertIn("enable_key_rotation     = true", self.main)
 
     def test_coste_fcm_declarado_coincide_con_los_recursos(self) -> None:
         # El output declara el coste mensual en USD de los filtros/alarmas FCM.
@@ -97,9 +107,13 @@ class AlineacionI110(unittest.TestCase):
 
     def test_sin_costes_no_presupuestados(self) -> None:
         texto = self.main.lower()
-        for prohibido in ("aws_xray", "access_logs", "kms_key", "aws_sns_topic"):
+        for prohibido in ("aws_xray", "access_logs", "alias/aws/sns"):
             self.assertNotIn(prohibido, texto, prohibido)
-        self.assertIn("NOT_CONFIGURED_BLOCKED_RFC007_SNS_KMS", _leer(MODULO / "outputs.tf"))
+        # H09-3: un unico topic SNS y una unica CMK, ambos condicionados.
+        self.assertEqual(texto.count('resource "aws_sns_topic"'), 1)
+        self.assertEqual(texto.count('resource "aws_kms_key"'), 1)
+        self.assertIn('"NOT_RUN_AWS"', _leer(MODULO / "outputs.tf"))
+        self.assertNotIn("BLOCKED_RFC007_SNS_KMS", _leer(MODULO / "outputs.tf"))
 
     def test_aws_no_aplicado(self) -> None:
         self.assertIn('"NOT_RUN_AWS"', _leer(MODULO / "outputs.tf"))
