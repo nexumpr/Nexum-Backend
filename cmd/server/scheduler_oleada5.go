@@ -29,6 +29,7 @@ import (
 	dynamoAdapter "github.com/nexumpr/Nexum-Backend/internal/adapters/dynamo"
 	"github.com/nexumpr/Nexum-Backend/internal/application/pushoutbox"
 	appReminders "github.com/nexumpr/Nexum-Backend/internal/application/reminders"
+	"github.com/nexumpr/Nexum-Backend/pkg/telemetry"
 )
 
 // iniciarSchedulerOleada5 construye el scheduler durable y lo arranca en una
@@ -72,6 +73,7 @@ func iniciarSchedulerOleada5Con(ctx context.Context, d *dependenciasOleada5, opc
 
 	ctxScheduler, cancelar := context.WithCancel(ctx)
 	go scheduler.Run(ctxScheduler)
+	go telemetry.Latir(ctxScheduler, logger, telemetry.WorkerSched, telemetry.DefaultLatido)
 
 	logger.InfoContext(ctx, "scheduler Oleada 5: iniciado",
 		slog.String("particion", "SCHEDULE#GLOBAL"),

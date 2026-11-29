@@ -49,9 +49,9 @@ class ProteccionDatos(unittest.TestCase):
 class SinkLogsSinCiclo(unittest.TestCase):
     def test_arn_determinista_sin_referenciar_observabilidad(self) -> None:
         main = _leer(ENV / "main.tf")
-        bloque = _bloque(main, "locals {", "log_group_backend_name")
-        self.assertIn('log_group_backend_name = "/nexum/${var.entorno}/backend"', bloque)
-        self.assertIn('"arn:aws:logs:${var.region}', bloque)
+        self.assertRegex(main, r'log_group_backend_name\s*=\s*"/nexum/\$\{var\.entorno\}/backend"')
+        self.assertRegex(main, r'"arn:aws:logs:\$\{var\.region\}')
+        bloque = main[main.index("log_group_backend_name =") : main.index('module "iam"')]
         self.assertNotIn("module.observabilidad[", bloque)
         self.assertIn("cloudwatch_log_group_arns = local.iam_log_group_arns", main)
 

@@ -22,6 +22,8 @@ output "runtime_permissions" {
     dynamodb_actions       = local.ddb_item_actions
     artifact_object_arns   = var.artifact_object_arns
     artifact_access        = length(var.artifact_object_arns) > 0 ? "EXACT_OBJECTS_ONLY" : "BLOCKED_I080_BUCKET_KEYS_UNKNOWN"
+    agent_object_arns      = var.agent_object_arns
+    agent_access           = length(var.agent_object_arns) > 0 ? "EXACT_OBJECT_ONLY" : "H09_2_AGENTE_NO_CONFIGURADO"
     cloudwatch_log_groups  = var.cloudwatch_log_group_arns
     cloudwatch_logs_access = length(var.cloudwatch_log_group_arns) > 0 ? "EXACT_GROUPS_ONLY" : "BLOCKED_I110_SINK_UNDEFINED"
     secrets_access         = "BLOCKED_RFC004_NOT_APPROVED"

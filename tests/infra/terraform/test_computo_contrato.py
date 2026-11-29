@@ -199,12 +199,18 @@ class Bootstrap(unittest.TestCase):
             self.assertIn(cmd, self.userdata)
 
     def test_sin_descargas_de_internet(self) -> None:
-        # H09-2: unica excepcion autorizada, el agente oficial desde el repositorio AL2023.
-        # El resto del bootstrap sigue sin descargas de internet.
-        userdata = self.userdata.replace("dnf install -y amazon-cloudwatch-agent", "")
-        for patron in ("curl http://", "curl https://", "wget ", "apt-get", "dnf install", "pip install"):
-            self.assertNotIn(patron, userdata, patron)
-        self.assertEqual(self.userdata.count("dnf install"), 1)
+        # H09-2: el agente se instala desde un RPM local descargado del bucket S3
+        # de artefactos (gateway endpoint). No se usan repositorios ni Internet.
+        script = _leer(MODULO / "instalar-agente-cloudwatch.sh")
+        for patron in ("wget ", "apt-get", "pip install"):
+            self.assertNotIn(patron, self.userdata + script, patron)
+        self.assertIn("dnf install -y --disablerepo='*' --nogpgcheck", script)
+        self.assertEqual(script.count("dnf install"), 1)
+        # Las unicas URLs de `curl` del bloque del agente son IMDS link-local.
+        urls = re.findall(r"curl[^\n]*?(https?://[^\s\"']+)", script)
+        self.assertTrue(urls)
+        for url in urls:
+            self.assertTrue(url.startswith("http://169.254.169.254/"), url)
 
 
 class ScriptDeBuild(unittest.TestCase):

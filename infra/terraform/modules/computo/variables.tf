@@ -195,6 +195,24 @@ variable "habilitar_cloudwatch_agent" {
   default     = true
 }
 
+variable "agente_cloudwatch_uri" {
+  description = "URI S3 del RPM oficial del agente, publicado por Terraform en el bucket de artefactos (H09-2)."
+  type        = string
+  default     = ""
+}
+
+variable "agente_cloudwatch_sha256" {
+  description = "SHA-256 hexadecimal del RPM, fijado en infra/terraform/agents/cloudwatch-agent.lock.json."
+  type        = string
+  default     = ""
+}
+
+variable "agente_cloudwatch_version" {
+  description = "Version exacta del RPM instalado (campo VERSION de rpm), fijada en el lock."
+  type        = string
+  default     = ""
+}
+
 variable "cloudwatch_log_group" {
   description = "Log group destino de journald; debe coincidir con modules/observabilidad"
   type        = string

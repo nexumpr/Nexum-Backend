@@ -122,6 +122,57 @@ variable "emails_presupuesto" {
   }
 }
 
+# --- RFC-007 (APROBADA): notificacion operativa por SNS + CMK ----------------
+#
+# El destinatario real NUNCA se versiona: `email_alertas` no tiene default, es
+# `sensitive` y su valor llega por tfvars de custodia. Una prueba de contrato
+# falla si la direccion aparece en el arbol fuera de la deuda historica conocida.
+
+variable "email_alertas" {
+  description = "Destinatario de las alarmas SNS. Sin default; se inyecta desde tfvars de custodia y nunca se versiona."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = var.email_alertas == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}$", var.email_alertas))
+    error_message = "email_alertas debe estar vacio o ser una direccion con formato basico."
+  }
+}
+
+variable "habilitar_notificaciones" {
+  description = "Crea SNS + CMK y conecta alarm_actions/ok_actions (RFC-007)."
+  type        = bool
+  default     = true
+}
+
+variable "habilitar_kms_alertas" {
+  description = "Cifra el topic SNS con una CMK propia. Exigido cuando hay notificaciones: no se admite SNS sin cifrar."
+  type        = bool
+  default     = true
+}
+
+variable "umbral_latencia_p95_segundos" {
+  description = "p95 de TargetResponseTime (ALB) que dispara la alarma de latencia."
+  type        = number
+  default     = 2.5
+
+  validation {
+    condition     = var.umbral_latencia_p95_segundos > 0
+    error_message = "umbral_latencia_p95_segundos debe ser > 0."
+  }
+}
+
+variable "umbral_ses_bounces" {
+  description = "Rebotes SES (Sum) en 15 minutos que disparan la alarma de reputacion."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.umbral_ses_bounces >= 1
+    error_message = "umbral_ses_bounces debe ser >= 1."
+  }
+}
+
 # --- Observabilidad FCM/scheduler: deshabilitada por defecto ----------------
 #
 # Los filtros y alarmas existen en el módulo, pero nacen con count=0. No se

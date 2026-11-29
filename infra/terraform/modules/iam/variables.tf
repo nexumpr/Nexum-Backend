@@ -68,6 +68,23 @@ variable "artifact_object_arns" {
   }
 }
 
+variable "agent_object_arns" {
+  description = <<-EOT
+    ARN exacto del RPM del CloudWatch agent que publica Terraform (H09-2).
+    Solo se concede s3:GetObject; nunca ListBucket ni acceso al prefijo completo.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for arn in var.agent_object_arns :
+      can(regex("^arn:aws:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/agents/cloudwatch/[0-9A-Za-z._-]+/amazon-cloudwatch-agent\\.rpm$", arn)) && !strcontains(arn, "*")
+    ])
+    error_message = "agent_object_arns debe contener el ARN exacto agents/cloudwatch/<version>/amazon-cloudwatch-agent.rpm, sin wildcards."
+  }
+}
+
 variable "cloudwatch_log_group_arns" {
   description = "ARN exactos de log groups definidos por I-110; vacío hasta que exista sink aprobado"
   type        = list(string)

@@ -190,6 +190,37 @@ resource "aws_vpc_security_group_ingress_rule" "v6" {
             self.assertEqual(r.returncode, 1)
             self.assertIn("IAM_WILDCARD", r.stdout)
 
+    def test_key_policy_de_kms_con_resource_asterisco_no_falla(self) -> None:
+        contenido = LIMPIO + (
+            '\ndata "aws_iam_policy_document" "kms_alertas" {\n'
+            '  statement {\n    actions   = ["kms:*"]\n    resources = ["*"]\n  }\n}\n'
+            'resource "aws_kms_key" "alertas" {\n'
+            '  policy = data.aws_iam_policy_document.kms_alertas[0].json\n}\n'
+        )
+        r = _ejecutar(_raiz({"kms.tf": contenido}))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("IAM_WILDCARD", r.stdout)
+
+    def test_key_policy_de_kms_con_action_asterisco_sigue_fallando(self) -> None:
+        contenido = LIMPIO + (
+            '\ndata "aws_iam_policy_document" "kms_alertas" {\n'
+            '  statement {\n    actions   = ["*"]\n    resources = ["*"]\n  }\n}\n'
+            'resource "aws_kms_key" "alertas" {\n'
+            '  policy = data.aws_iam_policy_document.kms_alertas[0].json\n}\n'
+        )
+        r = _ejecutar(_raiz({"kms.tf": contenido}))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("IAM_WILDCARD", r.stdout)
+
+    def test_policy_document_normal_con_resource_asterisco_falla(self) -> None:
+        contenido = LIMPIO + (
+            '\ndata "aws_iam_policy_document" "rol" {\n'
+            '  statement {\n    actions   = ["s3:GetObject"]\n    resources = ["*"]\n  }\n}\n'
+        )
+        r = _ejecutar(_raiz({"rol.tf": contenido}))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("IAM_WILDCARD", r.stdout)
+
     def test_force_destroy_y_acl_publica(self) -> None:
         contenido = LIMPIO + (
             '\nresource "aws_s3_bucket" "p" { bucket = "p"\n  force_destroy = true\n}\n'

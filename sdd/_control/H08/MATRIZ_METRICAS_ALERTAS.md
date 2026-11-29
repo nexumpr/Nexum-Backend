@@ -38,22 +38,34 @@ no de una métrica nativa. Sin agente de logs, `NOT_RUN`.
 | A6 | `rate-limit-429` | `RateLimit429` (Sum) | ≥ 50 / 5 min | 300 s × 1 | Alta | §3.6 |
 | A7 | `redis-sin-conexiones` | `CurrConnections` (Maximum, `ReplicationGroupId`) | < 1 | 300 s × 2, missing=breaching | Alta | §3.7 |
 | A8 | `dynamodb-throttles` | `ThrottledRequests` (Sum, `TableName`) | ≥ 5 / 5 min | 300 s × 2 | Alta | §3.8 |
+| A9 | `latencia-p95-alta` | `TargetResponseTime` (p95, `LoadBalancer`/`TargetGroup`) | > 2.5 s / 15 min | 300 s × 3 | Alta | §3.9 |
+| A10 | `ses-bounces` | `Bounce` (Sum, `AWS/SES`) | ≥ 5 / 15 min | 900 s × 1 | Alta | §3.10 |
 
 A7/A8 sólo existen si se aportan `redis_replication_group_id`/`dynamodb_table_name`; en `envs/h08i`
-se cablean desde I-050/I-040. Son 8 alarmas declaradas (2 condicionales).
+se cablean desde I-050/I-040. Con A9/A10 son **10 alarmas previstas** por el plan (6 base + 2
+condicionales + 2 nativas). A 2026-11-28 existen **6** en AWS; las otras 4 requieren el apply.
 
 El presupuesto (`aws_budgets_budget`, 1 USD) admite **notificación directa por email sin SNS**
 (`subscriber_email_addresses`) mediante la variable externa `emails_presupuesto`, vacía por defecto y sin
 direcciones reales en Git. Si no hay destinatario configurado, no se declara notificación funcional.
 **No es un límite de gasto** y no detiene recursos.
 
-## 2.1 Bloqueo de notificación de alarmas (RFC-007)
+## 2.1 Notificación operativa de alarmas (RFC-007 APROBADA, H09-3)
 
-`aws_sns_topic` con `alias/aws/sns` dispara Trivy AWS-0136 (HIGH: exige CMK de cliente); una CMK tiene
-coste mensual no presupuestado y no se crea unilateralmente. Se retiraron SNS y `alarm_actions`.
-`ALERT_DELIVERY = BLOCKED_RFC007_SNS_KMS`. Las notificaciones de AWS Budgets por email son una capacidad
-distinta y no dependen de SNS; su estado es `IMPLEMENTADO_LOCAL` sin destinatario verificado. Las alarmas
-siguen visibles y con runbook.
+RFC-007 fue **aprobada** (`APRUEBO_RFC_007_NOTIFICACION_OPERATIVA`). El módulo declara
+`aws_kms_key` (CMK con política explícita para CloudWatch y SNS), `aws_sns_topic` cifrado,
+`aws_sns_topic_policy` de mínimo privilegio, suscripción email opcional y `alarm_actions`/`ok_actions`
+en las alarmas. El destinatario **no está en el repositorio**: `variable "email_alertas"` no tiene
+default, es `sensitive` y se inyecta desde tfvars de custodia.
+
+Estado: `ALERT_DELIVERY = IMPLEMENTADO_LOCAL_PENDIENTE_APPLY` (ya **no** `BLOCKED_RFC007_SNS_KMS`).
+La suscripción nace `PENDING_CONFIRMATION` y no se declara entrega verificada hasta la confirmación
+humana. Detalle, reconciliación 16/10/6, coste y procedimiento de prueba en
+`H09_3_SNS_KMS_ALARMAS.md`.
+
+**Evidencia AWS (2026-11-28):** 6 alarmas reales, `logs-sin-eventos` en **ALARM** por
+`IncomingLogEvents=0`, `describe-log-streams = []`, 0 topics SNS y 0 alias KMS. El pipeline de logs
+sigue roto hasta desplegar el agente de H09-2.
 
 ## 3. Runbooks
 
@@ -99,6 +111,18 @@ siguen visibles y con runbook.
 1. Revisar `ConsumedRead/WriteCapacityUnits` y patrones de acceso.
 2. Confirmar que no hay `Scan` ni consultas no acotadas.
 3. Evaluar capacidad on-demand y claves calientes; no cambiar la tabla sin Gate.
+
+### 3.9 A9 — latencia p95 alta
+1. Revisar `TargetResponseTime` p95 y `RequestCount` en el ALB.
+2. Correlacionar con logs (`latencyMs`) y dependencias (DynamoDB/Redis).
+3. Descartar un release reciente; si procede, rollback autorizado (I-090).
+4. No subir el umbral sin evidencia de capacidad o de un pico legítimo.
+
+### 3.10 A10 — rebotes SES
+1. Revisar `Bounce`/`Complaint` y la lista de supresión de SES.
+2. Confirmar que no se está enviando a direcciones no verificadas en sandbox.
+3. No desactivar el envío ni la alarma; corregir la fuente de direcciones.
+4. Si la tasa de rebotes compromete la reputación, pausar E005/E010 con Gate.
 
 ## 4. Límites
 

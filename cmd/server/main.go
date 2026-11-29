@@ -33,6 +33,10 @@ const shutdownTimeout = 15 * time.Second
 func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) error {
 	router := nexumhttp.NewRouter()
 
+	// H09-3: evento de arranque consumido por el metric filter `startup`.
+	// Sin secretos: version del build y hostname de la instancia.
+	telemetry.NewEventLogger(logger).Startup(ctx, telemetry.BuildVersion(), telemetry.NodeID())
+
 	// A-090: registro de salud conectado al runtime real. No se registran
 	// dependencias todavía (DynamoDB/Redis se integran en I-040/I-050); por
 	// diseño readiness devuelve 503 hasta que exista una comprobación real.

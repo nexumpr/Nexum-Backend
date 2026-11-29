@@ -21,6 +21,7 @@ import (
 	appPrefs "github.com/nexumpr/Nexum-Backend/internal/application/notificationprefs"
 	appNotifications "github.com/nexumpr/Nexum-Backend/internal/application/notifications"
 	"github.com/nexumpr/Nexum-Backend/internal/infrastructure/push"
+	"github.com/nexumpr/Nexum-Backend/pkg/telemetry"
 	"github.com/nexumpr/Nexum-Backend/pkg/uuidv8"
 )
 
@@ -389,9 +390,12 @@ func (s *Service) procesar(ctx context.Context, registro Registro, ahora time.Ti
 			Token: token.Valor, Title: registro.Title, Body: registro.Message, EventID: registro.EventID,
 		})
 		if errEnvio == nil {
+			telemetry.NewEventLogger(s.opciones.Logger).FCMSend(ctx, true, "", 0)
 			huboExito = true
 			continue
 		}
+		clase, codigo := claseYCodigoFCM(errEnvio)
+		telemetry.NewEventLogger(s.opciones.Logger).FCMSend(ctx, false, clase, codigo)
 		switch {
 		case push.EsCredencialInvalida(errEnvio) || errors.Is(errEnvio, push.ErrConfiguracion):
 			huboConfig = true
@@ -443,6 +447,23 @@ func esErrorPermanente(err error) bool {
 		return false
 	}
 	return clasificado.Clase == push.ClaseDestinoNoRegistrado || clasificado.Clase == push.ClaseArgumentoInvalido
+}
+
+// claseYCodigoFCM extrae la clase y el codigo HTTP para el evento `fcm_send`.
+// Solo metadatos: nunca el token, el cuerpo ni la credencial.
+func claseYCodigoFCM(err error) (string, int) {
+	var clasificado *push.ErrorClasificado
+	if errors.As(err, &clasificado) {
+		clase := string(clasificado.Clase)
+		if clase == "" {
+			clase = ClaseReintentable
+		}
+		return clase, clasificado.CodigoHTTP
+	}
+	if errors.Is(err, push.ErrCredencial) || errors.Is(err, push.ErrConfiguracion) {
+		return ClaseConfigFCM, 0
+	}
+	return ClaseReintentable, 0
 }
 
 func claseFalloFCM(err error) string {

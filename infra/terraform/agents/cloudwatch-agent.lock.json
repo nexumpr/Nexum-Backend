@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "nombre": "amazon-cloudwatch-agent",
+  "version": "1.300075.0b2061",
+  "release": "1",
+  "arch": "aarch64",
+  "url": "https://amazoncloudwatch-agent.s3.amazonaws.com/amazon_linux/arm64/latest/amazon-cloudwatch-agent.rpm",
+  "url_firma": "https://amazoncloudwatch-agent.s3.amazonaws.com/amazon_linux/arm64/latest/amazon-cloudwatch-agent.rpm.sig",
+  "sha256": "926ee0ed968acf6634dc21443fb9cbaf256d30771fe7f147730eea23f7f44b19",
+  "sha256_base64": "km7g7ZaKz2Y03CFEP7nLryVtMHcf5/FHcw7qI/f0Sxk=",
+  "bytes": 70475426,
+  "clave_gpg_url": "https://amazoncloudwatch-agent.s3.amazonaws.com/assets/amazon-cloudwatch-agent.gpg",
+  "clave_gpg_sha256": "eff4d11ce021a8419119e499bf7bc4a2ec6946672ba251f6ebdc3d719e29778e",
+  "clave_gpg_fingerprint": "937616F3450B7D806CBD9725D58167303B789C72",
+  "clave_gpg_keyid": "D58167303B789C72",
+  "plataforma": "Amazon Linux 2023 y Amazon Linux 2, ARM64 (documentacion oficial de AWS)",
+  "fuente_documentacion": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/download-CloudWatch-Agent-on-EC2-Instance-commandline-first.html",
+  "fuente_firma": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/verify-CloudWatch-Agent-Package-Signature.html",
+  "fecha_observacion": "2026-11-28",
+  "notas": "URL 'latest' de AWS: el pin SHA-256 detecta cualquier rotacion del artefacto. La firma GPG se verifica en CI con la clave publicada; huella contrastada con la documentacion oficial."
+}

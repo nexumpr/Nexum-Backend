@@ -60,6 +60,7 @@ class BucketDeArtefactos(unittest.TestCase):
                 "PermitirPublicacionAlPublicador",
                 "DenegarEscrituraFueraDelPrefijo",
                 "DenegarAPrincipalsNoAutorizados",
+                "DenegarAPrincipalsNoAutorizadosEnAgentes",
                 "DenegarListBucket",
                 "DenegarListadoDeVersionesYMultipart",
             ],
