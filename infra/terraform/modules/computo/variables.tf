@@ -189,6 +189,23 @@ variable "secretos_s3_uri" {
 // AMI fijada por el operador. Vacio = se resuelve el parametro publico de SSM (comportamiento
 // historico). Se usa para que una release de aplicacion no cambie la AMI como efecto colateral
 // de que SSM apunte a una version mas reciente: la AMI es una decision de infraestructura.
+variable "habilitar_cloudwatch_agent" {
+  description = "Instala el CloudWatch agent y publica journald de nexum-backend en el log group (H09-2)"
+  type        = bool
+  default     = true
+}
+
+variable "cloudwatch_log_group" {
+  description = "Log group destino de journald; debe coincidir con modules/observabilidad"
+  type        = string
+  default     = "/nexum/h08i/backend"
+
+  validation {
+    condition     = can(regex("^/[A-Za-z0-9._/-]+$", var.cloudwatch_log_group))
+    error_message = "cloudwatch_log_group debe ser un nombre de log group valido."
+  }
+}
+
 variable "ami_id" {
   description = "AMI ARM64 explicita. Vacio = resolver desde ami_ssm_parameter."
   type        = string

@@ -134,6 +134,16 @@ paths = ['''^tests/unit/application/movements_test\.go$''']
 regexTarget = "line"
 regexes = ['''^\s*\w+\.IdempotencyKey\s*=\s*"otra-clave-sintetica-de-prueba-0002"\s*$''']
 
+# H09-2 (2026-11-29): `secretos_uri = var.secretos_s3_uri` es el nombre del argumento
+# del template de bootstrap, no un valor secreto. La regla generic-api-key lo interpreta
+# como clave/valor por la palabra "secretos". Excepcion minima: archivo y linea exactos.
+[[rules.allowlists]]
+description = "Argumento de template del bundle de secretos (nombre, no valor)"
+condition = "AND"
+paths = ['''^infra/terraform/modules/computo/main\.tf$''']
+regexTarget = "line"
+regexes = ['''^\s*secretos_uri\s+=\s+var\.secretos_s3_uri\s*$''']
+
 # H09-1 (2026-11-27): el commit intermedio de la rama incluyo el literal sintetico
 # `0123456789abcdef` como Idempotency-Key en la prueba de la cadena de proxies. El arbol
 # actual ya no lo usa (se calcula en tiempo de ejecucion), pero el historial no se reescribe.
