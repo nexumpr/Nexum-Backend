@@ -245,7 +245,6 @@ data "aws_iam_policy_document" "sns_alertas" {
       "sns:RemovePermission",
       "sns:DeleteTopic",
       "sns:Subscribe",
-      "sns:Unsubscribe",
       "sns:ListSubscriptionsByTopic",
       "sns:Publish",
     ]

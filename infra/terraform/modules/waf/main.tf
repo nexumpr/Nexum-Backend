@@ -120,7 +120,7 @@ resource "aws_wafv2_web_acl" "principal" {
   provider = aws.global
 
   name        = "${local.nombre}-api"
-  description = "Nexum API - rate limit + managed rules (${var.modo}); H09-2"
+  description = "Nexum API rate limit y reglas administradas en modo ${var.modo} H09-2"
   scope       = var.scope
 
   default_action {
