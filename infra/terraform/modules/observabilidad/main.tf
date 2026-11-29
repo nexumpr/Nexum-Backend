@@ -53,7 +53,9 @@ locals {
             ["AWS/DynamoDB", "ThrottledRequests", "TableName", var.dynamodb_table_name, { stat = "Sum", label = "DynamoDB throttles" }]
           ] : [],
           var.redis_replication_group_id != "" ? [
-            ["AWS/ElastiCache", "CurrConnections", "ReplicationGroupId", var.redis_replication_group_id, { stat = "Maximum", label = "Redis conexiones" }]
+            # ElastiCache publica CurrConnections por cache cluster, no por
+            # replication group. Un grupo de un nodo usa el sufijo -001.
+            ["AWS/ElastiCache", "CurrConnections", "CacheClusterId", "${var.redis_replication_group_id}-001", { stat = "Maximum", label = "Redis conexiones" }]
           ] : []
         )
       }
@@ -417,7 +419,10 @@ resource "aws_cloudwatch_metric_alarm" "redis_conexiones" {
   namespace         = "AWS/ElastiCache"
   metric_name       = "CurrConnections"
   dimensions = {
-    ReplicationGroupId = var.redis_replication_group_id
+    # Hallazgo H09-90: CurrConnections no se publica con ReplicationGroupId;
+    # la dimension real es CacheClusterId. Sin esto la alarma queda en ALARM
+    # permanente por falta de datapoints (no por caida de Redis).
+    CacheClusterId = "${var.redis_replication_group_id}-001"
   }
   statistic           = "Maximum"
   period              = 300
