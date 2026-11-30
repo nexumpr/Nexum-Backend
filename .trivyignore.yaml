@@ -43,3 +43,16 @@ misconfigurations:
       va por TLS con gateway endpoint privado. Riesgo residual declarado: sin revocacion
       criptografica inmediata ni separacion de deberes sobre la clave. Revisar en el Gate
       de despliegue AWS y al caducar el plan Free (2027-05-04).
+
+  - id: AWS-0132
+    paths:
+      - "modules/waf/main.tf"
+    statement: >-
+      H09F Q24: el log group de WAF (`aws-waf-logs-*`) usa el cifrado por defecto de
+      CloudWatch Logs en lugar de CMK porque una KMS key tiene coste fijo no
+      presupuestado en H09 (presupuesto incremental 10 USD) y el logging esta
+      DESHABILITADO por defecto (`habilitar_logging_waf = false`). Contenido: logs de
+      acceso WAF con redaccion de `authorization`, `cookie` y `x-api-key`; no contiene
+      cuerpos ni credenciales. Riesgo residual: sin revocacion criptografica inmediata.
+      Excepcion revisable en el Gate de activacion del logging y al caducar el plan Free.
+      No autoriza activar Block ni aplicar el recurso.
