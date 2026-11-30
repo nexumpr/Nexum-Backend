@@ -20,6 +20,9 @@
 #    evadir la cuota por IP. Por eso CLOUDFRONT es el modo recomendado.
 #  - Arranque en modo `count`: observa y mide, no bloquea. La transición a
 #    `block` exige Gate, revisión de falsos positivos y un plan autorizado.
+#    Desde H09-90+ el pase de `rate-limit-ip` a Block se controla con el
+#    booleano reversible `waf_rate_limit_bloquea` (default `false`); el resto de
+#    reglas conserva su modo independiente.
 #  - Sin logging por defecto: la ingesta en CloudWatch Logs no está presupuestada
 #    en I-000 ni en H09-90 (variable incremental, `NOT_VERIFIED`). Si se activa,
 #    el grupo se llama `aws-waf-logs-*` (requisito de WAF) y se redacta la
@@ -49,7 +52,12 @@ locals {
   # el comportamiento previo se conserva cuando no se especifica nada. Así la
   # transición a Block es gradual (p.ej. rate-limit Block y gestionadas Count)
   # sin activar simultáneamente las tres reglas.
-  modo_rate_limit = coalesce(var.modo_rate_limit, var.modo)
+  #
+  # `waf_rate_limit_bloquea` es el interruptor reversible de ESTA regla: en
+  # `true` fuerza Block y prevalece sobre `var.modo_rate_limit`; en `false`
+  # (por defecto) no altera nada y se hereda el modo como antes. Las reglas
+  # gestionadas NO lo consultan.
+  modo_rate_limit = var.waf_rate_limit_bloquea ? "block" : coalesce(var.modo_rate_limit, var.modo)
   modo_common     = coalesce(var.modo_common, var.modo)
   modo_bad_inputs = coalesce(var.modo_bad_inputs, var.modo)
 
@@ -82,15 +90,16 @@ locals {
 # Guardas evaluadas por Terraform (no por `validate`, que no ejecuta preconditions).
 resource "terraform_data" "validacion_waf" {
   input = {
-    scope         = var.scope
-    modo          = var.modo
-    modo_efectivo = local.modo_efectivo
-    rate_limit    = var.rate_limit
-    region_global = var.region_global
-    logging       = var.habilitar_logging
-    forwarded     = var.forwarded_ip_header
-    fallback      = var.fallback_behavior
-    habilitar     = var.habilitar
+    scope              = var.scope
+    modo               = var.modo
+    modo_efectivo      = local.modo_efectivo
+    rate_limit_bloquea = var.waf_rate_limit_bloquea
+    rate_limit         = var.rate_limit
+    region_global      = var.region_global
+    logging            = var.habilitar_logging
+    forwarded          = var.forwarded_ip_header
+    fallback           = var.fallback_behavior
+    habilitar          = var.habilitar
   }
 
   lifecycle {

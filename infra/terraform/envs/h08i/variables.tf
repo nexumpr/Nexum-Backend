@@ -321,10 +321,10 @@ variable "waf_modo" {
 
 # H09-90 §5: override por regla con HERENCIA segura.
 #
-# `default = null` -> la regla hereda `waf_modo` (vigente: `count`). Un apply
-# rutinario (p.ej. para corregir KMS) NO puede activar Block por accidente.
-# La activacion productiva se fija de forma explicita en el tfvars de custodia
-# bajo su propio Gate (ver GATE_H08I_H09_WAF_RATE_LIMIT_BLOCK.md).
+# `default = null` -> la regla hereda `waf_modo`. El pase a Block de ESTA regla
+# se controla con `waf_rate_limit_bloquea` (true por defecto en este entorno);
+# este override queda como alternativa explicita y prevalece solo cuando el
+# booleano es false. Ver GATE_H08I_H09_WAF_RATE_LIMIT_BLOCK.md.
 variable "waf_modo_rate_limit" {
   description = "Modo de la regla rate-limit-ip (H09-90 §5). null (por defecto) hereda waf_modo, hoy count. Activar block exige tfvars de custodia y Gate especifico con evidencia de trafico y riesgo CGNAT; rollback: count."
   type        = string
@@ -334,6 +334,17 @@ variable "waf_modo_rate_limit" {
     condition     = var.waf_modo_rate_limit == null ? true : contains(["count", "block"], var.waf_modo_rate_limit)
     error_message = "waf_modo_rate_limit debe ser count, block o null."
   }
+}
+
+# H09-90+: interruptor reversible de UNA sola regla. `true` (valor por defecto
+# de este entorno) propone el pase de `rate-limit-ip` de Count a Block; `false`
+# la devuelve a Count sin tocar el módulo ni ninguna otra regla.
+# `common` y `bad-inputs` siguen en Count porque sus overrides son `null` y
+# heredan `waf_modo` = count. El apply sigue exigiendo plan verificado y Gate.
+variable "waf_rate_limit_bloquea" {
+  description = "true: la regla rate-limit-ip emite block; false: conserva el modo heredado (count). No afecta a common ni bad-inputs. Rollback: false."
+  type        = bool
+  default     = true
 }
 
 variable "waf_modo_common" {

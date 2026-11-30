@@ -128,3 +128,47 @@ run "deshabilitado_planifica" {
     error_message = "Con el WAF deshabilitado los modos siguen siendo deterministas."
   }
 }
+
+# Caso 10: interruptor booleano -> SOLO rate-limit-ip en Block.
+run "interruptor_rate_limit_block" {
+  command = plan
+
+  variables {
+    waf_rate_limit_bloquea = true
+  }
+
+  assert {
+    condition     = output.modos_efectivos == { rate_limit = "block", common = "count", bad_inputs = "count" }
+    error_message = "waf_rate_limit_bloquea=true debe bloquear solo rate-limit-ip."
+  }
+}
+
+# Caso 11: rollback -> apagar el interruptor devuelve rate-limit a Count.
+run "interruptor_apagado_rollback" {
+  command = plan
+
+  variables {
+    waf_rate_limit_bloquea = false
+    modo                   = "count"
+  }
+
+  assert {
+    condition     = output.modos_efectivos == { rate_limit = "count", common = "count", bad_inputs = "count" }
+    error_message = "Rollback: false debe devolver rate-limit-ip a count."
+  }
+}
+
+# Caso 12: el interruptor prevalece sobre un modo_rate_limit explicito en count.
+run "interruptor_prevalece_sobre_override" {
+  command = plan
+
+  variables {
+    waf_rate_limit_bloquea = true
+    modo_rate_limit        = "count"
+  }
+
+  assert {
+    condition     = output.modos_efectivos["rate_limit"] == "block"
+    error_message = "El interruptor debe prevalecer sobre modo_rate_limit."
+  }
+}
