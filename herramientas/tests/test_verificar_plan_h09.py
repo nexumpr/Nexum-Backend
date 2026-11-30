@@ -507,5 +507,225 @@ class DefectoF_Demostraciones(unittest.TestCase):
             )
 
 
+# --------------------------------- G. credenciales semanticas (H09-1, P1)
+class DefectoG_CredencialesSemanticas(unittest.TestCase):
+    ANTIGUA = "Antigua#0123456789abcdef0123456789"
+    NUEVA = "Nueva#0123456789abcdef0123456789ab"
+    BASE = (
+        'principal_operador_arn = "arn:aws:iam::713797602090:role/managed/AccountFullAccessRole"\n'
+        'redis_password_aplicacion = ""\n'
+        "desplegar_aplicacion = true\n"
+    )
+    RELEASE = (
+        'artefacto_s3_uri = "s3://b/releases/v0.22.1+abc"\n'
+        'artefacto_sha256 = "' + "a" * 64 + '"\n'
+        'unidad_s3_uri = "s3://b/releases/units/x"\n'
+        'unidad_sha256 = "' + "b" * 64 + '"\n'
+        'secretos_version = "v3"\n'
+    )
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _f(self, nombre: str, texto: str) -> Path:
+        p = self.d / nombre
+        p.write_text(texto, encoding="utf-8")
+        return p
+
+    def _contexto(self, lista: str, base: str | None = None) -> list[str]:
+        b = self._f("fase-base.tfvars", base if base is not None else self.BASE)
+        r = self._f("release-v0221c.tfvars", self.RELEASE + lista)
+        return guardia.verificar_contexto([b, r])
+
+    def _plan_variables(self, variables: object) -> dict:
+        p = plan()
+        p["variables"] = variables
+        return p
+
+    # (a) contenido real comparado por huella, sin imprimir el valor
+    def test_huella_coincide_con_la_autorizada(self) -> None:
+        lista = f'redis_passwords_aplicacion = ["{self.ANTIGUA}", "{self.NUEVA}"]\n'
+        b = self._f("fase-base.tfvars", self.BASE)
+        r = self._f("release-v0221c.tfvars", self.RELEASE + lista)
+        huella = guardia.huella_credenciales((self.ANTIGUA, self.NUEVA))
+        self.assertEqual(
+            guardia.verificar_contexto([b, r], credenciales_sha256_esperado=huella), []
+        )
+
+    def test_huella_distinta_rechazada_sin_revelar_valor(self) -> None:
+        lista = f'redis_passwords_aplicacion = ["{self.ANTIGUA}", "{self.NUEVA}"]\n'
+        b = self._f("fase-base.tfvars", self.BASE)
+        r = self._f("release-v0221c.tfvars", self.RELEASE + lista)
+        errores = guardia.verificar_contexto([b, r], credenciales_sha256_esperado="0" * 64)
+        self.assertTrue(any("CREDENCIALES_SHA_DISTINTO" in e for e in errores))
+        self.assertFalse(any(self.ANTIGUA in e or self.NUEVA in e for e in errores))
+
+    def test_huella_malformada_rechazada(self) -> None:
+        lista = f'redis_passwords_aplicacion = ["{self.ANTIGUA}"]\n'
+        b = self._f("fase-base.tfvars", self.BASE)
+        r = self._f("release-v0221c.tfvars", self.RELEASE + lista)
+        errores = guardia.verificar_contexto([b, r], credenciales_sha256_esperado="XYZ")
+        self.assertTrue(any("CREDENCIALES_SHA_INVALIDO" in e for e in errores))
+
+    def test_huella_sin_credenciales_en_contexto(self) -> None:
+        b = self._f("fase-base.tfvars", 'principal_operador_arn = "arn:aws:iam::713797602090:role/x"\n'
+                                          "desplegar_aplicacion = true\n")
+        r = self._f("release-v0221c.tfvars", self.RELEASE)
+        errores = guardia.verificar_contexto([b, r], credenciales_sha256_esperado="0" * 64)
+        self.assertTrue(any("CREDENCIALES_SHA_SIN_LISTA" in e for e in errores))
+
+    # (b) elementos vacios, duplicados y sintaxis inesperada
+    def test_elemento_vacio_rechazado(self) -> None:
+        errores = self._contexto('redis_passwords_aplicacion = ["", "x"]\n')
+        self.assertTrue(any("CREDENCIALES_VACIAS" in e for e in errores), errores)
+
+    def test_duplicados_rechazados(self) -> None:
+        errores = self._contexto(
+            f'redis_passwords_aplicacion = ["{self.ANTIGUA}", "{self.ANTIGUA}"]\n'
+        )
+        self.assertTrue(any("CREDENCIALES_DUPLICADAS" in e for e in errores), errores)
+
+    def test_lista_con_comentario_entrecomillado_cuenta_un_elemento(self) -> None:
+        # La regex anterior contaba dos comillas y creia ver dos credenciales.
+        lista = (
+            "redis_passwords_aplicacion = [\n"
+            f'  "{self.ANTIGUA}"  # no es una credencial: "{self.NUEVA}"\n'
+            "]\n"
+        )
+        b = self._f("fase-base.tfvars", self.BASE)
+        r = self._f("release-v0221c.tfvars", self.RELEASE + lista)
+        self.assertEqual(guardia.verificar_contexto([b, r]), [])
+        credenciales, problemas = guardia.credenciales_de_contexto([b, r])
+        self.assertEqual(problemas, [])
+        self.assertEqual(credenciales.cantidad, 1)
+
+    def test_sintaxis_sin_corchetes_rechazada(self) -> None:
+        errores = self._contexto(f'redis_passwords_aplicacion = "{self.ANTIGUA}"\n')
+        self.assertTrue(any("CREDENCIALES_SINTAXIS" in e for e in errores), errores)
+
+    def test_sintaxis_coma_doble_rechazada(self) -> None:
+        errores = self._contexto(
+            f'redis_passwords_aplicacion = ["{self.ANTIGUA}",, "{self.NUEVA}"]\n'
+        )
+        self.assertTrue(any("CREDENCIALES_SINTAXIS" in e for e in errores), errores)
+
+    def test_sintaxis_interpolacion_rechazada(self) -> None:
+        errores = self._contexto('redis_passwords_aplicacion = ["${var.antigua}"]\n')
+        self.assertTrue(any("CREDENCIALES_SINTAXIS" in e for e in errores), errores)
+
+    def test_sintaxis_lista_sin_cerrar_rechazada(self) -> None:
+        errores = self._contexto(f'redis_passwords_aplicacion = ["{self.ANTIGUA}"\n')
+        self.assertTrue(any("CREDENCIALES_SINTAXIS" in e for e in errores), errores)
+
+    # (c) 1 vs 2 de forma estructural
+    def test_una_y_dos_credenciales_son_distintas_estructuralmente(self) -> None:
+        una = f'redis_passwords_aplicacion = ["{self.ANTIGUA}"]\n'
+        dos = f'redis_passwords_aplicacion = ["{self.ANTIGUA}", "{self.NUEVA}"]\n'
+        c1, p1 = guardia.credenciales_de_contexto(
+            [self._f("fase-base.tfvars", self.BASE), self._f("release-v0221c.tfvars", self.RELEASE + una)]
+        )
+        c2, p2 = guardia.credenciales_de_contexto(
+            [self._f("fase-base.tfvars", self.BASE), self._f("release-v0221c.tfvars", self.RELEASE + dos)]
+        )
+        self.assertEqual((p1, p2), ([], []))
+        self.assertEqual((c1.cantidad, c2.cantidad), (1, 2))
+        self.assertNotEqual(c1.sha256, c2.sha256)
+
+    def test_singular_fuera_de_lista_rechazado(self) -> None:
+        base = self.BASE.replace('redis_password_aplicacion = ""', f'redis_password_aplicacion = "{self.ANTIGUA}"')
+        errores = self._contexto(f'redis_passwords_aplicacion = ["{self.NUEVA}"]\n', base=base)
+        self.assertTrue(any("CREDENCIALES_SINGULAR_FUERA_DE_LISTA" in e for e in errores), errores)
+
+    def test_singular_dentro_de_lista_aceptado(self) -> None:
+        base = self.BASE.replace('redis_password_aplicacion = ""', f'redis_password_aplicacion = "{self.ANTIGUA}"')
+        errores = self._contexto(
+            f'redis_passwords_aplicacion = ["{self.ANTIGUA}", "{self.NUEVA}"]\n', base=base
+        )
+        self.assertEqual(errores, [])
+
+    # Plan efectivo (`terraform show -json`), no solo el tfvars
+    def test_plan_con_lista_valida(self) -> None:
+        datos = self._plan_variables(
+            {"redis_passwords_aplicacion": {"value": [self.ANTIGUA, self.NUEVA]}}
+        )
+        self.assertEqual(guardia.verificar_plan(datos), [])
+
+    def test_plan_con_duplicados_rechazado(self) -> None:
+        datos = self._plan_variables(
+            {"redis_passwords_aplicacion": {"value": [self.ANTIGUA, self.ANTIGUA]}}
+        )
+        self.assertTrue(any("CREDENCIALES_DUPLICADAS" in e for e in guardia.verificar_plan(datos)))
+
+    def test_plan_con_elemento_vacio_rechazado(self) -> None:
+        datos = self._plan_variables({"redis_passwords_aplicacion": {"value": ["", self.NUEVA]}})
+        self.assertTrue(any("CREDENCIALES_VACIAS" in e for e in guardia.verificar_plan(datos)))
+
+    def test_plan_con_variables_malformadas_rechazado(self) -> None:
+        datos = self._plan_variables(["no", "es", "objeto"])
+        self.assertTrue(
+            any("PLAN_VARIABLES_MALFORMADAS" in e for e in guardia.verificar_plan(datos))
+        )
+
+    def test_plan_con_lista_malformada_rechazado(self) -> None:
+        datos = self._plan_variables({"redis_passwords_aplicacion": {"value": "no-es-lista"}})
+        self.assertTrue(
+            any("PLAN_CREDENCIALES_TIPO_INVALIDO" in e for e in guardia.verificar_plan(datos))
+        )
+
+    def test_plan_distinto_del_contexto_rechazado(self) -> None:
+        contexto = guardia.Credenciales((self.ANTIGUA, self.NUEVA))
+        datos = self._plan_variables(
+            {"redis_passwords_aplicacion": {"value": [self.ANTIGUA]}}
+        )
+        errores = guardia.verificar_plan(datos, credenciales_contexto=contexto)
+        self.assertTrue(any("CREDENCIALES_PLAN_DISTINTO_CONTEXTO" in e for e in errores), errores)
+
+    def test_plan_mismo_contenido_en_otro_orden_aceptado(self) -> None:
+        contexto = guardia.Credenciales((self.ANTIGUA, self.NUEVA))
+        datos = self._plan_variables(
+            {"redis_passwords_aplicacion": {"value": [self.NUEVA, self.ANTIGUA]}}
+        )
+        self.assertEqual(guardia.verificar_plan(datos, credenciales_contexto=contexto), [])
+
+    def test_plan_ambiguo_singular_y_lista_rechazado(self) -> None:
+        datos = self._plan_variables({
+            "redis_password_aplicacion": {"value": self.ANTIGUA},
+            "redis_passwords_aplicacion": {"value": [self.ANTIGUA, self.NUEVA]},
+        })
+        self.assertTrue(any("CREDENCIALES_AMBIGUAS" in e for e in guardia.verificar_plan(datos)))
+
+    def test_plan_sin_credenciales_rechazado(self) -> None:
+        datos = self._plan_variables({
+            "redis_password_aplicacion": {"value": ""},
+            "redis_passwords_aplicacion": {"value": []},
+        })
+        self.assertTrue(any("CREDENCIALES_AUSENTES" in e for e in guardia.verificar_plan(datos)))
+
+    def test_plan_huella_autorizada_coincide(self) -> None:
+        datos = self._plan_variables(
+            {"redis_passwords_aplicacion": {"value": [self.ANTIGUA, self.NUEVA]}}
+        )
+        huella = guardia.huella_credenciales((self.ANTIGUA, self.NUEVA))
+        self.assertEqual(
+            guardia.verificar_plan(datos, credenciales_sha256_esperado=huella), []
+        )
+
+    def test_plan_huella_autorizada_distinta(self) -> None:
+        datos = self._plan_variables({"redis_passwords_aplicacion": {"value": [self.ANTIGUA]}})
+        errores = guardia.verificar_plan(datos, credenciales_sha256_esperado="0" * 64)
+        self.assertTrue(any("CREDENCIALES_SHA_DISTINTO plan" in e for e in errores), errores)
+
+    def test_cli_huella_imprime_solo_huella_y_cantidad(self) -> None:
+        b = self._f("fase-base.tfvars", self.BASE)
+        r = self._f("release-v0221c.tfvars", self.RELEASE + f'redis_passwords_aplicacion = ["{self.ANTIGUA}"]\n')
+        self.assertEqual(
+            guardia.main(["--contexto", str(b), str(r), "--huella-credenciales"]), 0
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

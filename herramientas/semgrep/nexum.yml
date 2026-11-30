@@ -68,3 +68,81 @@ rules:
           - pattern: http.Post(...)
           - pattern: http.PostForm(...)
           - pattern: http.DefaultClient
+
+  # --- Python de herramientas/CI (H09-1) -------------------------------------
+  # Las herramientas Python construyen artefactos, validan IaC y publican
+  # evidencia; ejecutan procesos y leen YAML. Las mismas reglas se aplican al
+  # codigo de `herramientas`, `ml` y `sdd/03-endpoints/herramientas`. El fixture
+  # negativo vive en `herramientas/semgrep/fixtures/inseguro-python` y se analiza
+  # aparte, fuera del escaneo principal (ver `.semgrepignore`).
+
+  - id: nexum-python-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Ejecucion de proceso con shell=True (o os.system/os.popen): el texto pasa por
+      el interprete de comandos y permite inyeccion si contiene datos no confiables
+      (A-030, GOV-09). Usar una lista de argumentos con shell=False y validar la
+      entrada.
+    metadata:
+      categoria: ejecucion
+      control: A-030
+    pattern-either:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: nexum-python-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: >-
+      eval/exec ejecuta codigo Python arbitrario. En herramientas de CI o publicacion
+      convierte cualquier dato de entrada en ejecucion remota de codigo (GOV-09).
+      Usar un parser explicito y una tabla de operaciones permitidas.
+    metadata:
+      categoria: ejecucion
+      control: GOV-09
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: builtins.eval(...)
+      - pattern: builtins.exec(...)
+
+  - id: nexum-python-yaml-loader-inseguro
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Carga YAML con un loader inseguro (yaml.load sin SafeLoader, FullLoader,
+      Loader, UnsafeLoader o unsafe_load). Permite instanciar objetos arbitrarios
+      desde el documento (GOV-09). Usar yaml.safe_load o un subclase de SafeLoader.
+    metadata:
+      categoria: deserializacion
+      control: GOV-09
+    pattern-either:
+      - pattern: yaml.load($DATA)
+      - pattern: yaml.load($DATA, Loader=yaml.Loader)
+      - pattern: yaml.load($DATA, Loader=yaml.FullLoader)
+      - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
+      - pattern: yaml.load($DATA, yaml.Loader)
+      - pattern: yaml.load($DATA, yaml.FullLoader)
+      - pattern: yaml.load($DATA, yaml.UnsafeLoader)
+      - pattern: yaml.full_load(...)
+      - pattern: yaml.unsafe_load(...)
+
+  - id: nexum-python-requests-sin-timeout
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Peticion HTTP sin timeout explicito: un servidor lento bloquea el job de CI o
+      la herramienta hasta el limite externo (A-030 §2.2, GOV-09). Pasar timeout=
+      con un valor acotado.
+    metadata:
+      categoria: resiliencia
+      control: A-030
+    patterns:
+      - pattern-either:
+          - pattern: requests.$METODO(...)
+      - metavariable-regex:
+          metavariable: $METODO
+          regex: ^(get|post|put|patch|delete|head|options|request)$
+      - pattern-not: requests.$METODO(..., timeout=..., ...)

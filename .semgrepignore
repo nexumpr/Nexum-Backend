@@ -1,10 +1,14 @@
-# Exclusions de Semgrep para este repositorio (RFC-008).
+# Exclusions de Semgrep para este repositorio (RFC-008, ampliado en H09-1).
 #
 # Al existir este archivo, Semgrep deja de aplicar su lista por defecto (que excluye
 # tests/) y usa exclusivamente esta. Se excluyen unicamente los fixtures
 # deliberadamente inseguros; el resto del codigo se analiza con directorios explicitos:
-#   cmd internal pkg tests/unit tests/security tests/integration
+#   - Go: cmd internal pkg tests/unit tests/security tests/integration
+#   - Python: herramientas ml sdd/03-endpoints/herramientas
 #
-# El fixture de herramientas/semgrep/fixtures/inseguro se analiza aparte en el paso
-# negativo del job `sast-semgrep`, que exige que las cuatro reglas detecten su patron.
+# Los fixtures de Semgrep NO se excluyen aqui. Defecto H09-1: Semgrep 1.184.0
+# aplica este archivo incluso cuando la ruta se pasa explicitamente por CLI (si es
+# un directorio), por lo que un fixture excluido aqui nunca llega a la prueba
+# negativa. Cada escaneo principal omite su propio fixture con `--exclude` en su
+# invocacion, y el paso negativo lo analiza directamente.
 tests/fixtures/
