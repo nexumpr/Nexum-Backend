@@ -340,6 +340,13 @@ jobs:
       - name: Pruebas de contrato Terraform e IaC
         run: python3 -m unittest discover -s tests/infra/terraform
 
+      # H09-90: guardia de planificacion. Falla cerrado si se omite la base de
+      # variables (el defecto que propuso destruir la CMK) o si el plan contiene
+      # delete, reemplazos, cambio de AMI, cambios de LT/ASG, WAF en Block o
+      # cambios de secretos sin autorizacion expresa.
+      - name: Guardia de planificacion Terraform H09
+        run: python3 -m unittest herramientas.tests.test_verificar_plan_h09
+
       # H09-90 §5: matriz de modos WAF con Terraform real y providers simulados.
       # Demuestra herencia (null -> var.modo), rechazo de valores invalidos y
       # Block independiente por regla. No consulta AWS ni requiere credenciales.
