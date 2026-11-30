@@ -3,26 +3,26 @@
 
 Origen del control: en dos sesiones se genero un plan productivo usando solo
 `release-*.tfvars`. Como `desplegar_aplicacion` tiene default `false`, el plan
-proponia **destruir la CMK y modulos completos**. Se detecto a mano; este modulo
-lo bloquea antes de cualquier `apply`.
+proponia **destruir la CMK y modulos completos**.
 
-Modos:
+Dos modos deliberadamente separados:
 
-  # 1) Preflight de contexto y variables
-  verificar_plan_h09.py --contexto fase-base.tfvars release-v0221c.tfvars \
-      --env-dir infra/terraform/envs/h08i --region us-east-2
+  # PRODUCTIVO (el unico que puede preceder a un apply)
+  verificar_plan_h09.py --productivo \
+      --tfplan h09.tfplan --sha-autorizado <sha256> \
+      --contexto fase-base.tfvars release-v0221c.tfvars \
+      --env-dir infra/terraform/envs/h08i --region us-east-2 \
+      --permitir "ADDRESS|update|policy,description" [--permitir ...] \
+      --permitir-waf-cambio override
 
-  # 2) Auditoria del plan (terraform show -json), ligada al binario autorizado
-  verificar_plan_h09.py --plan plan.json --tfplan plan.tfplan --sha-autorizado <sha256> \
-      [--permitir-recurso <subcadena-de-address>]... [--permitir-waf-block]
+  # FIXTURES (solo pruebas; nunca certifica un apply)
+  verificar_plan_h09.py --plan fixture.json ...
 
-Principio: por defecto **solo se aceptan `no-op`**. Cualquier mutacion exige
-autorizacion explicita por direccion (`--permitir-recurso`), y ademas debe pasar
-los controles estructurales de WAF, secretos, red y runtime.
+En modo productivo el JSON **no se acepta de fuera**: el propio guardia ejecuta
+`terraform show -json` sobre el binario autorizado y analiza esa salida, de modo
+que un JSON sustituido no puede certificar otro plan.
 
-No consulta AWS, no ejecuta terraform y **no imprime valores de atributos**: solo
-direcciones, tipos, acciones y contadores. Los fixtures y planes reales pueden
-contener secretos en claro.
+No imprime valores de atributos (los planes contienen secretos en claro).
 """
 from __future__ import annotations
 
@@ -31,10 +31,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-# --- Acciones validas del formato JSON de Terraform -------------------------
+# --- Formato JSON de Terraform ---------------------------------------------
 # https://developer.hashicorp.com/terraform/internals/json-format
 ACCIONES_CONOCIDAS = {
     ("no-op",),
@@ -45,39 +47,11 @@ ACCIONES_CONOCIDAS = {
     ("delete", "create"),
     ("create", "delete"),
 }
+MODOS_CONOCIDOS = {"managed", "data"}
 
-# Tipos cuya mutacion jamas se autoriza sin nombrarlos uno a uno.
-SENSIBLES = (
-    "aws_elasticache_user",
-    "aws_elasticache_user_group",
-    "aws_elasticache_replication_group",
-    "aws_s3_object",
-    "aws_s3_bucket",
-    "aws_s3_bucket_policy",
-    "aws_s3_bucket_server_side_encryption_configuration",
-    "aws_iam_role",
-    "aws_iam_role_policy",
-    "aws_iam_policy",
-    "aws_kms_key",
-    "aws_kms_alias",
-    "aws_kms_key_policy",
-    "aws_secretsmanager_secret_version",
-    "aws_ssm_parameter",
-    "aws_dynamodb_table",
-    "aws_cloudfront_distribution",
-    "aws_lb",
-    "aws_lb_listener",
-    "aws_vpc_security_group_ingress_rule",
-    "aws_vpc_security_group_egress_rule",
-    "aws_security_group",
-    "aws_autoscaling_group",
-    "aws_launch_template",
-    "aws_wafv2_web_acl",
-    "aws_sns_topic",
-    "aws_sns_topic_policy",
-)
+# Categorias de cambio WAF autorizables de forma independiente.
+CATEGORIAS_WAF = {"default_action", "rate_limit", "ventana", "override", "prioridad", "reglas"}
 
-# Atributos cuyo valor desconocido impide certificar el plan.
 ATRIBUTOS_CRITICOS = (
     "policy",
     "image_id",
@@ -86,6 +60,7 @@ ATRIBUTOS_CRITICOS = (
     "access_string",
     "deletion_protection",
     "point_in_time_recovery",
+    "server_side_encryption_configuration",
 )
 
 CLAVE_CREDENCIAL = "redis_password" + "_aplicacion"
@@ -110,9 +85,12 @@ BACKEND_ESPERADO = {
     "region": r'region\s*=\s*"([^"]+)"',
 }
 
+# Variables de entorno que alteran el plan sin pasar por los var-files.
+ENTORNO_PROHIBIDO = ("TF_VAR_", "TF_CLI_ARGS", "TF_WORKSPACE", "TF_DATA_DIR")
+
 
 # ---------------------------------------------------------------------------
-# Contexto y variables
+# Contexto
 # ---------------------------------------------------------------------------
 def _leer(ruta: Path) -> str:
     return ruta.read_text(encoding="utf-8", errors="replace")
@@ -123,29 +101,27 @@ def verificar_contexto(
     *,
     env_dir: Path | None = None,
     region_esperada: str | None = None,
-    permitir_extras: bool = False,
 ) -> list[str]:
-    """Valida el contexto efectivo, no solo una coincidencia aislada."""
+    """Valida el contexto efectivo. Sin banderas que desactiven las protecciones."""
     errores: list[str] = []
 
-    if len(var_files) < 2:
+    if len(var_files) != 2:
         return [
-            "VAR_FILES_INSUFICIENTES: se exige `fase-base.tfvars` y el `release-<version>.tfvars` "
-            "vigente. Con un solo archivo `desplegar_aplicacion` cae a su default false y el plan "
-            "destruye la CMK y los modulos."
+            f"VAR_FILES_INVALIDOS: {len(var_files)} archivo(s). Se exige exactamente "
+            "`fase-base.tfvars` y el `release-<version>.tfvars` vigente, en ese orden. "
+            "Con un solo archivo `desplegar_aplicacion` cae a su default false y el plan "
+            "destruye la CMK y los modulos; con un tercero se puede sobrescribir la base."
         ]
-    if len(var_files) > 2 and not permitir_extras:
-        errores.append(
-            f"VAR_FILES_EXTRAS: {len(var_files)} archivos; un tercer var-file puede sobrescribir "
-            "la base o el release. Requiere --permitir-var-file-extra y revision explicita."
-        )
 
-    base, release = var_files[0], var_files[1]
+    base, release = var_files
     for r in (base, release):
         if not r.is_file():
             errores.append(f"VAR_FILE_NO_EXISTE {r.name}")
     if errores:
         return errores
+
+    if "fase-base" not in base.name:
+        errores.append(f"BASE_NOMBRE_INESPERADO {base.name}: se esperaba `fase-base.tfvars`")
 
     texto_base = _leer(base)
     texto_release = _leer(release)
@@ -158,33 +134,29 @@ def verificar_contexto(
         if not re.search(patron, texto_release, re.MULTILINE):
             errores.append(f"RELEASE_SIN_{nombre.upper()}: ausente o invalido en {release.name}")
 
-    # El release no puede desactivar el despliegue ni reintroducir el principal.
     if re.search(r"^\s*desplegar_aplicacion\s*=\s*false\s*$", texto_release, re.MULTILINE):
         errores.append("RELEASE_DESPLEGAR_APLICACION_FALSE: el release no puede desactivar el despliegue")
 
-    # Un tercer archivo (o el release) no puede repetir la clave de credencial.
-    for extra in var_files[2:]:
-        if CLAVE_CREDENCIAL in _leer(extra):
-            errores.append(f"VAR_FILE_EXTRA_CON_CREDENCIAL {extra.name}")
+    for nombre, patron in BASE_OBLIGATORIA.items():
+        if nombre != "desplegar_aplicacion" and re.search(rf"^\s*{nombre}\s*=", texto_release, re.MULTILINE):
+            errores.append(f"RELEASE_REDEFINE_{nombre.upper()}: el release no debe repetir variables de la base")
 
-    # Variables de entorno y auto.tfvars alteran la precedencia real.
-    tf_vars = [k for k in os.environ if k.startswith("TF_VAR_")]
-    if tf_vars and not permitir_extras:
-        errores.append(
-            f"TF_VAR_PRESENTES: {len(tf_vars)} variable(s) TF_VAR_ en el entorno pueden sobrescribir "
-            "los var-files. Ejecute con entorno limpio o use --permitir-var-file-extra con revision."
-        )
+    # Entorno: TF_VAR_*, TF_CLI_ARGS* y workspace alteran el plan efectivo.
+    for clave in os.environ:
+        for pref in ENTORNO_PROHIBIDO:
+            if clave.startswith(pref):
+                errores.append(
+                    f"ENTORNO_PROHIBIDO {clave}: altera el plan fuera de los var-files aprobados"
+                )
+                break
 
     if env_dir is not None:
         if not env_dir.is_dir():
             errores.append(f"ENV_DIR_NO_EXISTE {env_dir}")
         else:
-            autos = sorted(env_dir.glob("*.auto.tfvars"))
-            if autos and not permitir_extras:
-                errores.append(
-                    f"AUTO_TFVARS_PRESENTES: {', '.join(p.name for p in autos)} se aplica "
-                    "automaticamente y no esta inventariado."
-                )
+            for patron in ("*.auto.tfvars", "*.auto.tfvars.json", "terraform.tfvars", "terraform.tfvars.json"):
+                for p in sorted(env_dir.glob(patron)):
+                    errores.append(f"TFVARS_AUTOMATICO {p.name}: se aplica sin control explicito")
             backend = env_dir / "backend.tf"
             if not backend.is_file():
                 errores.append("BACKEND_TF_AUSENTE")
@@ -196,30 +168,43 @@ def verificar_contexto(
                 if region_esperada:
                     m = re.search(BACKEND_ESPERADO["region"], tb)
                     if m and m.group(1) != region_esperada:
-                        errores.append(
-                            f"BACKEND_REGION_DISTINTA: {m.group(1)} != {region_esperada}"
-                        )
+                        errores.append(f"BACKEND_REGION_DISTINTA: {m.group(1)} != {region_esperada}")
 
     return errores
 
 
 # ---------------------------------------------------------------------------
-# Estructura del plan
+# Estructura
 # ---------------------------------------------------------------------------
 def _validar_estructura(plan: object) -> tuple[list[str], list[dict]]:
-    """Valida la forma del JSON. Devuelve (errores, cambios)."""
     if not isinstance(plan, dict):
         return ["PLAN_RAIZ_NO_OBJETO"], []
     errores: list[str] = []
 
-    if "format_version" not in plan:
-        errores.append("PLAN_SIN_FORMAT_VERSION")
-    if "terraform_version" not in plan:
-        errores.append("PLAN_SIN_TERRAFORM_VERSION")
+    fv = plan.get("format_version")
+    if not isinstance(fv, str) or not re.fullmatch(r"\d+\.\d+", fv):
+        errores.append("PLAN_FORMAT_VERSION_INVALIDO")
+    else:
+        if int(fv.split(".")[0]) < 1:
+            errores.append("PLAN_FORMAT_VERSION_INCOMPATIBLE")
+
+    tv = plan.get("terraform_version")
+    if not isinstance(tv, str) or not re.fullmatch(r"\d+\.\d+\.\d+", tv):
+        errores.append("PLAN_TERRAFORM_VERSION_INVALIDA")
+    else:
+        if tuple(int(x) for x in tv.split(".")) < (1, 5, 0):
+            errores.append("PLAN_TERRAFORM_VERSION_ANTIGUA")
+
+    if plan.get("applyable") is False:
+        errores.append("PLAN_NO_APLICABLE")
+    if plan.get("complete") is False:
+        errores.append("PLAN_INCOMPLETO")
+    if plan.get("errored") is True:
+        errores.append("PLAN_CON_ERRORES")
+
     if "resource_changes" not in plan:
         errores.append("PLAN_SIN_RESOURCE_CHANGES: un JSON vacio no certifica ausencia de cambios")
         return errores, []
-
     cambios = plan.get("resource_changes")
     if not isinstance(cambios, list):
         errores.append("PLAN_RESOURCE_CHANGES_NO_LISTA")
@@ -238,6 +223,10 @@ def _validar_estructura(plan: object) -> tuple[list[str], list[dict]]:
             errores.append(f"PLAN_ADDRESS_DUPLICADO {address}")
         vistos.add(address)
 
+        modo = c.get("mode")
+        if modo not in MODOS_CONOCIDOS:
+            errores.append(f"PLAN_MODE_DESCONOCIDO {address} modo={modo}")
+
         ch = c.get("change")
         if not isinstance(ch, dict):
             errores.append(f"PLAN_CAMBIO_SIN_CHANGE {address}")
@@ -251,6 +240,13 @@ def _validar_estructura(plan: object) -> tuple[list[str], list[dict]]:
             continue
         if tuple(acts) not in ACCIONES_CONOCIDAS:
             errores.append(f"PLAN_ACCION_DESCONOCIDA {address} {'+'.join(acts)}")
+            continue
+
+        # Coherencia modo/acciones.
+        if modo == "data" and tuple(acts) != ("read",):
+            errores.append(f"PLAN_DATA_CON_MUTACION {address} acciones={'+'.join(acts)}")
+        if modo == "managed" and tuple(acts) == ("read",):
+            errores.append(f"PLAN_MANAGED_COMO_LECTURA {address}")
 
     return errores, [c for c in cambios if isinstance(c, dict)]
 
@@ -259,138 +255,149 @@ def _validar_estructura(plan: object) -> tuple[list[str], list[dict]]:
 # WAF estructural
 # ---------------------------------------------------------------------------
 def _reglas_waf(bloque) -> dict:
-    """Mapea nombre -> datos relevantes de una lista `rule` del provider AWS."""
     salida: dict = {}
     if not isinstance(bloque, list):
         return salida
     for r in bloque:
-        if not isinstance(r, dict):
-            continue
-        nombre = r.get("name")
-        if not nombre:
+        if not isinstance(r, dict) or not r.get("name"):
             continue
         override = r.get("override_action") or []
         modo_override = None
-        if isinstance(override, list):
-            for o in override:
-                if not isinstance(o, dict):
-                    continue
+        for o in override if isinstance(override, list) else []:
+            if isinstance(o, dict):
                 if o.get("count") is not None:
                     modo_override = "count"
                 elif o.get("none") is not None:
                     modo_override = "none"
-        accion = r.get("action") or []
         modos_accion = []
-        if isinstance(accion, list):
-            for a in accion:
-                if isinstance(a, dict):
-                    modos_accion.extend([k for k, v in a.items() if v not in ([], None)])
-        stmt = r.get("statement") or {}
-        rate = None
-        if isinstance(stmt, dict):
-            rbs = stmt.get("rate_based_statement")
-            if isinstance(rbs, dict):
-                rate = (
-                    rbs.get("limit"),
-                    rbs.get("evaluation_window_sec"),
-                    rbs.get("aggregate_key_type"),
-                    json.dumps(rbs.get("forwarded_ip_config"), sort_keys=True),
-                )
-        salida[nombre] = {
+        for a in (r.get("action") or []) if isinstance(r.get("action"), list) else []:
+            if isinstance(a, dict):
+                modos_accion.extend([k for k, v in a.items() if v not in ([], None)])
+        stmt = r.get("statement") if isinstance(r.get("statement"), dict) else {}
+        rbs = stmt.get("rate_based_statement") if isinstance(stmt.get("rate_based_statement"), dict) else {}
+        salida[r["name"]] = {
             "priority": r.get("priority"),
             "override": modo_override,
             "acciones": tuple(sorted(modos_accion)),
-            "rate": rate,
+            "rate": (rbs.get("limit"), rbs.get("aggregate_key_type"),
+                     json.dumps(rbs.get("forwarded_ip_config"), sort_keys=True)),
+            "ventana": rbs.get("evaluation_window_sec"),
             "rule_action_override": json.dumps(r.get("rule_action_override"), sort_keys=True),
         }
     return salida
 
 
-def _verificar_waf(cambio: dict, address: str, permitir_block: bool) -> list[str]:
+def _verificar_waf(cambio: dict, address: str, categorias: set[str]) -> list[str]:
     errores: list[str] = []
     ch = cambio.get("change") or {}
     antes, despues = ch.get("before") or {}, ch.get("after") or {}
     if not isinstance(antes, dict) or not isinstance(despues, dict):
         return [f"WAF_CAMBIO_ILEGIBLE {address}"]
 
-    # default_action
-    da_a = json.dumps(antes.get("default_action"), sort_keys=True)
-    da_d = json.dumps(despues.get("default_action"), sort_keys=True)
-    if da_a != da_d:
-        if not permitir_block:
+    if json.dumps(antes.get("default_action"), sort_keys=True) != json.dumps(despues.get("default_action"), sort_keys=True):
+        if "default_action" not in categorias:
             errores.append(f"WAF_DEFAULT_ACTION_CAMBIADA {address}")
-    if isinstance(despues.get("default_action"), dict):
-        if despues["default_action"].get("block") and not permitir_block:
+    if isinstance(despues.get("default_action"), dict) and despues["default_action"].get("block"):
+        if "default_action" not in categorias:
             errores.append(f"WAF_DEFAULT_ACTION_BLOCK {address}")
 
-    r_a = _reglas_waf(antes.get("rule"))
-    r_d = _reglas_waf(despues.get("rule"))
+    r_a, r_d = _reglas_waf(antes.get("rule")), _reglas_waf(despues.get("rule"))
 
     eliminadas = sorted(set(r_a) - set(r_d))
-    if eliminadas and not permitir_block:
+    if eliminadas and "reglas" not in categorias:
         errores.append(f"WAF_REGLAS_ELIMINADAS {address}: {', '.join(eliminadas)}")
+    nuevas = sorted(set(r_d) - set(r_a))
+    if nuevas and "reglas" not in categorias:
+        errores.append(f"WAF_REGLAS_NUEVAS {address}: {', '.join(nuevas)}")
 
     for nombre in sorted(set(r_a) & set(r_d)):
         a, d = r_a[nombre], r_d[nombre]
-        if a["priority"] != d["priority"]:
+        if a["priority"] != d["priority"] and "prioridad" not in categorias:
             errores.append(f"WAF_PRIORIDAD_CAMBIADA {address}:{nombre}")
-        if a["override"] != d["override"]:
-            if d["override"] == "none" and not permitir_block:
-                errores.append(f"WAF_OVERRIDE_COUNT_A_NONE {address}:{nombre}")
-            elif a["override"] != d["override"] and not permitir_block:
-                errores.append(f"WAF_OVERRIDE_CAMBIADO {address}:{nombre}")
-        if a["acciones"] != d["acciones"]:
-            if "block" in d["acciones"] and not permitir_block:
-                errores.append(f"WAF_REGLA_A_BLOCK {address}:{nombre}")
-            elif not permitir_block:
-                errores.append(f"WAF_ACCION_CAMBIADA {address}:{nombre}")
-        if a["rate"] != d["rate"]:
-            if not permitir_block:
-                errores.append(f"WAF_RATE_LIMIT_CAMBIADO {address}:{nombre}")
-        if a["rule_action_override"] != d["rule_action_override"] and not permitir_block:
+        if a["override"] != d["override"] and "override" not in categorias:
+            errores.append(f"WAF_OVERRIDE_CAMBIADO {address}:{nombre}: {a['override']}->{d['override']}")
+        if a["acciones"] != d["acciones"] and "override" not in categorias:
+            errores.append(f"WAF_ACCION_CAMBIADA {address}:{nombre}")
+        if a["rate"] != d["rate"] and "rate_limit" not in categorias:
+            errores.append(f"WAF_RATE_LIMIT_CAMBIADO {address}:{nombre}")
+        if a["ventana"] != d["ventana"] and "ventana" not in categorias:
+            errores.append(f"WAF_VENTANA_CAMBIADA {address}:{nombre}")
+        if a["rule_action_override"] != d["rule_action_override"] and "reglas" not in categorias:
             errores.append(f"WAF_RULE_ACTION_OVERRIDE_CAMBIADO {address}:{nombre}")
-
-    for nombre in sorted(set(r_d) - set(r_a)):
-        if not permitir_block:
-            errores.append(f"WAF_REGLA_NUEVA {address}:{nombre}")
 
     return errores
 
 
 # ---------------------------------------------------------------------------
-# Auditoria del plan
+# Auditoria
 # ---------------------------------------------------------------------------
+def _parsear_permisos(entradas: list[str]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """`ADDRESS|accion1+accion2|attr1,attr2` -> (acciones, atributos) por direccion."""
+    acciones: dict[str, set[str]] = {}
+    atributos: dict[str, set[str]] = {}
+    for e in entradas:
+        partes = e.split("|")
+        if len(partes) < 2:
+            raise ValueError(f"permiso mal formado: {e}")
+        addr, accs = partes[0].strip(), partes[1].strip()
+        attrs = partes[2].strip() if len(partes) > 2 else ""
+        acciones.setdefault(addr, set()).update(a for a in accs.split("+") if a)
+        if attrs:
+            atributos.setdefault(addr, set()).update(a for a in attrs.split(",") if a)
+    return acciones, atributos
+
+
+def _atributos_cambiados(antes: dict, despues: dict) -> set[str]:
+    claves = set(antes) | set(despues)
+    return {k for k in claves if antes.get(k) != despues.get(k)}
+
+
+def _desconocidos_recursivo(obj, ruta="") -> set[str]:
+    """Claves de after_unknown relevantes en cualquier profundidad."""
+    halladas: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ATRIBUTOS_CRITICOS and v:
+                halladas.add(ruta + k)
+            halladas |= _desconocidos_recursivo(v, ruta + k + ".")
+    elif isinstance(obj, list):
+        for x in obj:
+            halladas |= _desconocidos_recursivo(x, ruta)
+    return halladas
+
+
 def verificar_plan(
     plan: object,
     *,
-    permitidos: tuple[str, ...] = (),
-    permitir_waf_block: bool = False,
+    permisos_acciones: dict[str, set[str]] | None = None,
+    permisos_atributos: dict[str, set[str]] | None = None,
+    waf_categorias: set[str] | None = None,
     max_creates: int = 0,
 ) -> list[str]:
-    """Devuelve violaciones. Vacia = plan aceptable."""
+    permisos_acciones = permisos_acciones or {}
+    permisos_atributos = permisos_atributos or {}
+    waf_categorias = waf_categorias or set()
+
     errores, cambios = _validar_estructura(plan)
     if errores:
         return errores
-
     if not cambios:
-        # Lista vacia con campos estructurales presentes: no-op legitimo.
         return []
 
     creates = 0
     for c in cambios:
         address = c.get("address")
         tipo = c.get("type") or ""
-        mode = c.get("mode") or "managed"
+        modo = c.get("mode") or "managed"
         ch = c.get("change") or {}
         acts = list(ch.get("actions") or [])
-
-        # data sources: lectura, nunca mutacion.
-        if mode == "data" or acts == ["read"]:
+        if acts == ["no-op"]:
+            continue
+        # data source con lectura coherente: no muta nada (ya validado en estructura).
+        if modo == "data" and acts == ["read"]:
             continue
 
-        es_permitido = any(p in address for p in permitidos)
-
-        # 1. delete / replace: jamas.
+        # Destructivo: siempre rechazado, aunque la direccion este autorizada.
         if "delete" in acts:
             errores.append(f"DELETE_NO_AUTORIZADO {address} tipo={tipo} acciones={'+'.join(acts)}")
             continue
@@ -401,31 +408,37 @@ def verificar_plan(
         if acts == ["create"]:
             creates += 1
 
-        # 2. after_unknown sobre atributos criticos.
-        desconocidos = ch.get("after_unknown") or {}
-        if isinstance(desconocidos, dict):
-            for clave in ATRIBUTOS_CRITICOS:
-                if desconocidos.get(clave):
-                    errores.append(f"PLAN_VALOR_DESCONOCIDO {address} atributo={clave}")
+        for ruta in sorted(_desconocidos_recursivo(ch.get("after_unknown") or {})):
+            errores.append(f"PLAN_VALOR_DESCONOCIDO {address} atributo={ruta}")
 
-        # 3. Toda mutacion requiere autorizacion por direccion.
-        if not es_permitido:
-            if acts != ["no-op"]:
-                errores.append(f"MUTACION_NO_AUTORIZADA {address} tipo={tipo} acciones={'+'.join(acts)}")
+        # Autorizacion exacta por direccion + accion.
+        permitidas = permisos_acciones.get(address)
+        if permitidas is None:
+            errores.append(f"MUTACION_NO_AUTORIZADA {address} tipo={tipo} acciones={'+'.join(acts)}")
+            continue
+        if not set(acts).issubset(permitidas):
+            errores.append(
+                f"ACCION_NO_AUTORIZADA {address} acciones={'+'.join(acts)} permitidas={','.join(sorted(permitidas))}"
+            )
             continue
 
-        # 4. Controles especificos del recurso autorizado.
+        # Atributos exactos cuando el Gate los delimita.
+        if address in permisos_atributos:
+            cambiados = _atributos_cambiados(ch.get("before") or {}, ch.get("after") or {})
+            extra = cambiados - permisos_atributos[address]
+            if extra:
+                errores.append(
+                    f"ATRIBUTOS_NO_AUTORIZADOS {address}: {','.join(sorted(extra))}"
+                )
+
         if tipo == "aws_wafv2_web_acl":
-            errores.extend(_verificar_waf(c, address, permitir_waf_block))
+            errores.extend(_verificar_waf(c, address, waf_categorias))
 
         if tipo == "aws_launch_template":
             ia = (ch.get("before") or {}).get("image_id")
             id_ = (ch.get("after") or {}).get("image_id")
             if ia and id_ and ia != id_:
                 errores.append(f"CAMBIO_AMI_NO_AUTORIZADO {address}")
-
-        if tipo.startswith(SENSIBLES) or tipo in SENSIBLES:
-            pass  # ya autorizado por direccion explicita
 
     if creates > max_creates:
         errores.append(f"CREATES_EXCEDIDOS {creates} > {max_creates}")
@@ -434,7 +447,7 @@ def verificar_plan(
 
 
 # ---------------------------------------------------------------------------
-# CLI
+# Binding real plan binario -> JSON
 # ---------------------------------------------------------------------------
 def _sha256(ruta: Path) -> str:
     h = hashlib.sha256()
@@ -444,58 +457,67 @@ def _sha256(ruta: Path) -> str:
     return h.hexdigest().upper()
 
 
+def mostrar_plan_json(tfplan: Path) -> dict:
+    """Ejecuta `terraform show -json` y devuelve el objeto. No imprime su contenido."""
+    with tempfile.TemporaryDirectory() as tmp:
+        salida = Path(tmp) / "plan.json"
+        proc = subprocess.run(
+            ["terraform", "show", "-json", str(tfplan)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(tfplan.parent),
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"terraform show fallo (rc={proc.returncode})")
+        salida.write_bytes(proc.stdout)
+        return json.loads(salida.read_text(encoding="utf-8"))
+
+
 def _resumen(plan: dict) -> str:
-    cambios = plan.get("resource_changes") or []
     cuenta: dict[str, int] = {}
-    for c in cambios:
+    for c in plan.get("resource_changes") or []:
         k = "+".join((c.get("change") or {}).get("actions") or [])
         cuenta[k] = cuenta.get(k, 0) + 1
-    partes = ", ".join(f"{k}={v}" for k, v in sorted(cuenta.items()))
-    return f"recursos={len(cambios)} ({partes})"
+    return f"recursos={len(plan.get('resource_changes') or [])} (" + \
+        ", ".join(f"{k}={v}" for k, v in sorted(cuenta.items())) + ")"
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Guardia de planificacion Terraform H09 (fallo cerrado)")
+    p.add_argument("--productivo", action="store_true",
+                   help="modo productivo: exige --tfplan y --sha-autorizado")
+    p.add_argument("--tfplan", type=Path)
+    p.add_argument("--sha-autorizado")
+    p.add_argument("--plan", type=Path, help="solo fixtures; no certifica un apply")
     p.add_argument("--contexto", nargs="+", type=Path, metavar="TFVARS")
     p.add_argument("--env-dir", type=Path)
     p.add_argument("--region", dest="region_esperada")
-    p.add_argument("--plan", type=Path, help="JSON de `terraform show -json`")
-    p.add_argument("--tfplan", type=Path, help="binario del plan autorizado")
-    p.add_argument("--sha-autorizado", help="SHA-256 del binario aprobado en el Gate")
-    p.add_argument("--permitir-recurso", action="append", default=[], metavar="ADDRESS")
-    p.add_argument("--permitir-waf-block", action="store_true")
-    p.add_argument("--permitir-var-file-extra", action="store_true")
+    p.add_argument("--permitir", action="append", default=[], metavar="ADDR|acciones|atributos")
+    p.add_argument("--permitir-waf-cambio", action="append", default=[], choices=sorted(CATEGORIAS_WAF))
     p.add_argument("--max-creates", type=int, default=0)
     args = p.parse_args(argv)
 
     if args.contexto:
-        errores = verificar_contexto(
-            args.contexto,
-            env_dir=args.env_dir,
-            region_esperada=args.region_esperada,
-            permitir_extras=args.permitir_var_file_extra,
-        )
+        errores = verificar_contexto(args.contexto, env_dir=args.env_dir, region_esperada=args.region_esperada)
         if errores:
             for e in errores:
                 print(f"CONTEXTO_RECHAZADO {e}")
             return 1
-        print(
-            f"CONTEXTO_OK base={args.contexto[0].name} release={args.contexto[1].name} "
-            f"archivos={len(args.contexto)}"
-        )
-        if not args.plan:
-            return 0
+        print(f"CONTEXTO_OK base={args.contexto[0].name} release={args.contexto[1].name}")
 
-    if not args.plan:
-        p.error("se requiere --plan o --contexto")
-    if not args.plan.is_file():
-        print(f"PLAN_NO_EXISTE {args.plan}")
+    try:
+        permisos_acciones, permisos_atributos = _parsear_permisos(args.permitir)
+    except ValueError as ex:
+        print(f"PERMISO_MALFORMADO {ex}")
         return 2
 
-    # El JSON debe corresponder al binario autorizado.
-    if args.sha_autorizado:
-        if not args.tfplan:
-            print("PLAN_SIN_TFPLAN: --sha-autorizado exige --tfplan para ligar JSON y binario")
+    if args.productivo:
+        if args.plan:
+            print("PRODUCTIVO_CON_PLAN_EXTERNO: en modo productivo el JSON no se acepta de fuera")
+            return 2
+        if not args.tfplan or not args.sha_autorizado:
+            print("PRODUCTIVO_INCOMPLETO: exige --tfplan y --sha-autorizado")
             return 2
         if not args.tfplan.is_file():
             print(f"TFPLAN_NO_EXISTE {args.tfplan}")
@@ -505,17 +527,29 @@ def main(argv: list[str] | None = None) -> int:
             print(f"TFPLAN_SHA_DISTINTO real={real[:16]}... esperado={args.sha_autorizado[:16]}...")
             return 1
         print(f"TFPLAN_SHA_OK {real[:16]}...")
-
-    try:
-        datos = json.loads(args.plan.read_text(encoding="utf-8"))
-    except Exception as ex:  # noqa: BLE001
-        print(f"PLAN_ILEGIBLE {type(ex).__name__}")
-        return 2
+        try:
+            datos = mostrar_plan_json(args.tfplan)
+        except Exception as ex:  # noqa: BLE001
+            print(f"SHOW_JSON_FALLO {type(ex).__name__}")
+            return 2
+        print("PLAN_JSON_PROPIO_OK (generado por terraform show sobre el plan autorizado)")
+    else:
+        if not args.plan:
+            p.error("se requiere --productivo o --plan")
+        if not args.plan.is_file():
+            print(f"PLAN_NO_EXISTE {args.plan}")
+            return 2
+        try:
+            datos = json.loads(args.plan.read_text(encoding="utf-8"))
+        except Exception as ex:  # noqa: BLE001
+            print(f"PLAN_ILEGIBLE {type(ex).__name__}")
+            return 2
 
     errores = verificar_plan(
         datos,
-        permitidos=tuple(args.permitir_recurso),
-        permitir_waf_block=args.permitir_waf_block,
+        permisos_acciones=permisos_acciones,
+        permisos_atributos=permisos_atributos,
+        waf_categorias=set(args.permitir_waf_cambio),
         max_creates=args.max_creates,
     )
     if errores:
