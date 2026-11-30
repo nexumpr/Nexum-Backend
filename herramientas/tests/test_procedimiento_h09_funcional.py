@@ -137,5 +137,77 @@ class FlujoRealLocal(unittest.TestCase):
         self.assertEqual(rc, 2)
 
 
+CONFIG_DOS = """
+terraform {
+  required_version = ">= 1.4.0"
+}
+
+resource "terraform_data" "a" {
+  input = "sintetico"
+}
+
+resource "terraform_data" "b" {
+  input = "sintetico"
+}
+"""
+
+
+@unittest.skipIf(TERRAFORM is None, "terraform no disponible")
+class LimiteDeCreaciones(unittest.TestCase):
+    """--max-creates: default 0, 2 autorizadas, extras y fuera de alcance rechazados."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls._tmp.name)
+        (cls.dir / "main.tf").write_text(CONFIG_DOS, encoding="utf-8")
+        r = _tf(cls.dir, TERRAFORM, "init", "-backend=false", "-input=false")
+        if r.returncode != 0:
+            raise unittest.SkipTest("terraform init fallo en este host")
+        cls.plan = cls.dir / "dos.tfplan"
+        r = _tf(cls.dir, TERRAFORM, "plan", "-input=false", "-out", str(cls.plan))
+        if r.returncode != 0:
+            raise unittest.SkipTest("terraform plan fallo en este host")
+        cls.sha = hashlib.sha256(cls.plan.read_bytes()).hexdigest().upper()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def _guardia(self, *extra: str, sha: str | None = None, permitir: tuple[str, ...] = (
+            "terraform_data.a|create", "terraform_data.b|create")) -> int:
+        args = ["--productivo", "--tfplan", str(self.plan),
+                "--sha-autorizado", sha or self.sha, "--env-dir", str(self.dir)]
+        for p in permitir:
+            args += ["--permitir", p]
+        return guardia.main(args + list(extra))
+
+    def test_valor_por_defecto_es_cero_creaciones(self) -> None:
+        self.assertEqual(self._guardia(), 1)
+
+    def test_dos_creaciones_autorizadas_aceptadas(self) -> None:
+        self.assertEqual(self._guardia("--max-creates", "2"), 0)
+
+    def test_creaciones_adicionales_rechazadas(self) -> None:
+        self.assertEqual(self._guardia("--max-creates", "1"), 1)
+
+    def test_recurso_fuera_de_alcance_rechazado_aun_con_limite_suficiente(self) -> None:
+        self.assertEqual(self._guardia("--max-creates", "2",
+                                       permitir=("terraform_data.a|create",)), 1)
+
+    def test_sin_autorizacion_rechazado(self) -> None:
+        self.assertEqual(self._guardia("--max-creates", "2", permitir=()), 1)
+
+    def test_sha_incorrecto_rechazado(self) -> None:
+        falso = hashlib.sha256(b"otro").hexdigest().upper()
+        self.assertEqual(self._guardia("--max-creates", "2", sha=falso), 1)
+
+    def test_parametro_invalido_rechazado_por_argparse(self) -> None:
+        for valor in ("-1", "abc", "1.5", ""):
+            with self.assertRaises(SystemExit) as cm:
+                self._guardia("--max-creates", valor)
+            self.assertEqual(cm.exception.code, 2, valor)
+
+
 if __name__ == "__main__":
     unittest.main()

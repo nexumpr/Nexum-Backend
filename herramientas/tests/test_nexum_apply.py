@@ -99,6 +99,10 @@ class ContratoEstatico(unittest.TestCase):
             self.assertIn(argumento, self.plano, f"falta {argumento} en la guardia")
         self.assertNotIn("'--plan'", self.plano)
 
+    def test_max_creates_validado_con_default_cero_y_transmitido(self) -> None:
+        self.assertIn("[ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0'", self.plano)
+        self.assertIn("'--max-creates', $MaxCreates", self.plano)
+
     def test_evidencia_con_campos_exigidos(self) -> None:
         self.assertIn("dist/apply", self.plano)
         for campo in ("hora_utc", "usuario", "sha256", "sha_autorizado", "resultado", "codigo", "guardia", "apply"):
@@ -178,6 +182,18 @@ class RechazoReal(unittest.TestCase):
         resultado = self._ejecutar("-Sha256", "0" * 64, "-AutoApprove")
         self.assertEqual(resultado.returncode, 1)
         self.assertIn("bandera prohibida -auto-approve", resultado.stdout)
+
+    def test_max_creates_invalido_aborta_sin_evidencia_ni_apply(self) -> None:
+        for valor in ("-1", "abc", "1.5"):
+            resultado = self._ejecutar("-Sha256", "0" * 64, "-MaxCreates", valor)
+            self.assertNotEqual(resultado.returncode, 0, valor)
+            self.assertNotIn("APPLY_COMPLETO", resultado.stdout)
+            self.assertFalse(self.evidencia.exists(), valor)
+
+    def test_max_creates_valido_no_altera_el_rechazo_por_sha(self) -> None:
+        resultado = self._ejecutar("-Sha256", "0" * 64, "-MaxCreates", "2")
+        self.assertEqual(resultado.returncode, 1)
+        self.assertIn("SHA distinto del autorizado", resultado.stdout)
 
     def test_sha_malformado_aborta(self) -> None:
         resultado = self._ejecutar("-Sha256", "xyz")
