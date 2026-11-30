@@ -65,6 +65,13 @@ variable "habilitar" {
   default = true
 }
 
+# H09-90+: interruptor de UNA regla. El valor por defecto del banco es `false`
+# (comportamiento previo: rate-limit hereda count); los casos 10-12 lo activan.
+variable "waf_rate_limit_bloquea" {
+  type    = bool
+  default = false
+}
+
 module "waf" {
   source = "../../../../infra/terraform/modules/waf"
 
@@ -73,19 +80,20 @@ module "waf" {
     aws.global = aws.global
   }
 
-  proyecto            = "nexum"
-  entorno             = "banco"
-  habilitar           = var.habilitar
-  scope               = "CLOUDFRONT"
-  region_global       = "us-east-1"
-  modo                = var.modo
-  modo_rate_limit     = var.modo_rate_limit
-  modo_common         = var.modo_common
-  modo_bad_inputs     = var.modo_bad_inputs
-  rate_limit          = 2000
-  forwarded_ip_header = "X-Forwarded-For"
-  fallback_behavior   = "MATCH"
-  habilitar_logging   = false
+  proyecto               = "nexum"
+  entorno                = "banco"
+  habilitar              = var.habilitar
+  scope                  = "CLOUDFRONT"
+  region_global          = "us-east-1"
+  modo                   = var.modo
+  modo_rate_limit        = var.modo_rate_limit
+  waf_rate_limit_bloquea = var.waf_rate_limit_bloquea
+  modo_common            = var.modo_common
+  modo_bad_inputs        = var.modo_bad_inputs
+  rate_limit             = 2000
+  forwarded_ip_header    = "X-Forwarded-For"
+  fallback_behavior      = "MATCH"
+  habilitar_logging      = false
 }
 
 output "modos_efectivos" {
