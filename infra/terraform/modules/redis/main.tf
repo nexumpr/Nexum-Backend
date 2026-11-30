@@ -5,6 +5,13 @@
 # tal como queda trazado en I-000 (SKU `VERIFIED_AWS` 0.016 USD/nodo-hora,
 # escenario C: 1080 nodo-hora = 17.2800 USD/45 d).
 #
+# H09 añade una **ruta opt-in de alta disponibilidad** sin recrear el grupo:
+# el recurso ya es `aws_elasticache_replication_group`, así que primario +
+# réplica, failover automático y Multi-AZ son modificaciones in-place y el
+# endpoint primario se conserva. Con `habilitar_ha = false` (default) todas las
+# expresiones del recurso son las de I-050 y el plan no cambia. Diseño, coste y
+# runbook en `sdd/_control/H08/REDIS_HA_H09.md`.
+#
 # Requisitos aplicados (INF-050-01..07, A-080):
 #  - Servicio administrado Redis OSS (nunca Valkey ni serverless sin ADR).
 #  - Red privada: subnet group con las 2 subredes privadas de I-010 y el SG
@@ -15,7 +22,7 @@
 #    expulsan claves con TTL, nunca datos sin expiración.
 #  - Sin snapshots (`snapshot_retention_limit = 0`): Redis es caché y DynamoDB es
 #    la fuente de verdad (INF-050-05); no se paga retención de un dato recuperable.
-#  - Un solo nodo = punto único de fallo declarado, no alta disponibilidad.
+#  - Por defecto, un solo nodo = punto único de fallo declarado, no HA.
 #
 # Nada de esto se aplica en I-050: `terraform plan/apply` están denegados.
 
@@ -41,6 +48,15 @@ locals {
   # proveedor AWS modela `passwords` como un conjunto y ElastiCache no define
   # un orden de rotación: durante la fase A ambas contraseñas son válidas.
   passwords_efectivas = length(var.passwords_aplicacion) > 0 ? var.passwords_aplicacion : compact([var.password_aplicacion])
+
+  # H09: proyección de coste del nodo extra y del tráfico inter-AZ. No crea
+  # recursos ni se factura al planificar; sirve para que la precondition de
+  # presupuesto compare cifras declaradas en lugar de confiar en un comentario.
+  horas_ha                 = coalesce(var.horas_proyeccion_ha, 0)
+  coste_nodo_ha_usd        = local.horas_ha * var.precio_nodo_hora_usd
+  coste_interaz_ha_usd     = var.gb_interaz_proyectados * var.precio_interaz_gb_usd
+  coste_incremental_ha_usd = local.coste_nodo_ha_usd + local.coste_interaz_ha_usd
+  creditos_ha_usd          = coalesce(var.creditos_disponibles_usd, -1)
 }
 
 resource "terraform_data" "validacion_redis" {
@@ -77,9 +93,20 @@ resource "terraform_data" "validacion_redis" {
       error_message = "El failover automático sólo puede activarse con más de un nodo; una sola caché no es HA."
     }
 
+    # Un solo estado intermedio posible: o topología I-050 (1 nodo, sin
+    # failover) o HA completa (2 nodos, failover y Multi-AZ). Esto impide
+    # «2 nodos sin failover» (paga una réplica que no se promueve) y
+    # «habilitar_ha sin réplica» (declara HA que no existe).
     precondition {
-      condition     = var.num_nodos == 1
-      error_message = "I-000 presupuesta exactamente 1 nodo; añadir réplicas exige recotización y Gate."
+      condition     = var.habilitar_ha == (var.num_nodos == 2)
+      error_message = "La HA exige exactamente 2 nodos (primario + réplica) y 2 nodos exigen habilitar_ha = true; no se admite un estado intermedio."
+    }
+
+    # Las claves del mapa son AZs; deben pertenecer a la región del módulo. Sin
+    # esto, dos subredes de regiones distintas cumplirían «2 zonas» sin serlo.
+    precondition {
+      condition     = alltrue([for az in keys(var.subnet_ids) : startswith(az, var.region)])
+      error_message = "Las 2 AZ del subnet group deben pertenecer a la región indicada en `region`."
     }
 
     precondition {
@@ -105,6 +132,41 @@ resource "terraform_data" "validacion_redis" {
     precondition {
       condition     = var.sg_redis_id != var.sg_backend_id && var.cifrado_en_transito
       error_message = "Redis debe ser privado y usar TLS; el usuario default sustituido no debe quedar accesible."
+    }
+
+    # --- Guardas de la ruta HA ------------------------------------------------
+    #
+    # TLS, cifrado en reposo, RBAC, tipo de nodo, puerto, SG distinto, dos
+    # subredes y motor Redis se validan de forma **incondicional** arriba: no
+    # existe ninguna variable que permita relajarlos, así que la HA no puede
+    # degradar la seguridad para activarse. Estas guardas añaden lo específico
+    # de la topología: un solo estado coherente, Gate humano explícito,
+    # aplicación inmediata verificable y presupuesto declarado.
+    precondition {
+      condition     = !var.habilitar_ha || can(regex("^APRUEBO_HA_REDIS_[A-Za-z0-9_.:-]{8,}$", var.autorizacion_ha))
+      error_message = "habilitar_ha exige una frase de Gate humano en `autorizacion_ha` (APRUEBO_HA_REDIS_<alcance>); no se activa HA por defecto ni por omisión."
+    }
+
+    # Con `apply_immediately = false` el cambio quedaría programado para la
+    # ventana de mantenimiento: el plan diría «ok» y la topología seguiría
+    # siendo de un nodo. La HA exige verificación en el mismo apply.
+    precondition {
+      condition     = !var.habilitar_ha || var.aplicar_inmediatamente
+      error_message = "habilitar_ha exige aplicar_inmediatamente = true; de lo contrario el failover se difiere a la ventana y no es verificable."
+    }
+
+    # Presupuesto: se compara el incremento proyectado (nodo extra + inter-AZ)
+    # con los créditos verificados menos la reserva. Sin horas o sin créditos
+    # declarados la condición es falsa: falla cerrado, no asume saldo de I-000.
+    precondition {
+      condition = (
+        !var.habilitar_ha ||
+        (local.horas_ha > 0 &&
+          local.creditos_ha_usd >= 0 &&
+          local.creditos_ha_usd >= local.coste_incremental_ha_usd + var.reserva_creditos_usd
+        )
+      )
+      error_message = "La HA exige horas_proyeccion_ha > 0 y creditos_disponibles_usd verificados que cubran coste_incremental + reserva_creditos_usd."
     }
   }
 }
@@ -237,7 +299,9 @@ resource "aws_elasticache_replication_group" "redis" {
   node_type      = var.tipo_nodo
   port           = var.puerto
 
-  # Un único nodo compartido: punto único de fallo declarado (INF-050-02).
+  # Un único nodo compartido por defecto: punto único de fallo declarado
+  # (INF-050-02). Con `habilitar_ha` pasa a primario + réplica in-place; el
+  # endpoint primario no cambia.
   num_cache_clusters         = var.num_nodos
   automatic_failover_enabled = var.habilitar_failover
   multi_az_enabled           = var.habilitar_failover
@@ -255,7 +319,10 @@ resource "aws_elasticache_replication_group" "redis" {
   # Sin backups: Redis es caché y DynamoDB es la fuente de verdad (INF-050-05).
   snapshot_retention_limit = 0
 
-  apply_immediately          = false
+  # `false` en I-050: los cambios esperan a la ventana de mantenimiento. La HA
+  # exige `true` (precondition) para que la promoción sea verificable en el
+  # mismo apply y no un cambio silencioso semanas después.
+  apply_immediately          = var.aplicar_inmediatamente
   auto_minor_version_upgrade = true
 
   tags = merge(
