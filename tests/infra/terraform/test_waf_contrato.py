@@ -140,11 +140,48 @@ class ModuloWaf(unittest.TestCase):
     def test_modo_count_por_defecto(self) -> None:
         self.assertRegex(self.variables["modo"], r'default\s*=\s*"count"')
         cuerpo = self.recursos[("aws_wafv2_web_acl", "principal")]
-        self.assertIn("local.bloqueo", cuerpo)
+        # H09-90: el modo se decide POR REGLA, no por un único `local.bloqueo`.
+        self.assertIn("local.modo_rate_limit", cuerpo)
+        self.assertIn("rule.value.modo", cuerpo)
+        self.assertNotIn("local.bloqueo", cuerpo)
         # Ambas acciones existen y están condicionadas por el modo
         self.assertGreaterEqual(len(bloques(cuerpo, 'dynamic "action"')), 2)
         self.assertIn("count {}", cuerpo)
         self.assertIn("block {}", cuerpo)
+
+    def test_modo_independiente_por_regla(self) -> None:
+        """H09-90 §5: Block gradual, una regla a la vez."""
+        # Las tres variables existen, son nullables y validan count/block.
+        for nombre in ("modo_rate_limit", "modo_common", "modo_bad_inputs"):
+            texto = self.variables[nombre]
+            self.assertIn("default     = null", texto, nombre)
+            self.assertIn('contains(["count", "block"]', texto, nombre)
+            # Validación null-safe: condicional (evalúa sólo la rama elegida),
+            # no `||`, que depende del cortocircuito de HCL con null.
+            self.assertIn("== null ? true :", texto, nombre)
+            self.assertNotIn("== null ||", texto, nombre)
+
+        cuerpo = self.recursos[("aws_wafv2_web_acl", "principal")]
+        # rate-limit-ip usa su propio modo
+        self.assertIn('local.modo_rate_limit == "block"', cuerpo)
+        # las gestionadas usan el modo de cada elemento de la lista
+        self.assertIn('rule.value.modo == "block"', cuerpo)
+
+        modulo = self.variables["modo_rate_limit"]
+        self.assertIn("hereda", modulo, "herencia documentada de var.modo")
+
+    def test_modos_efectivos_en_invariantes_y_outputs(self) -> None:
+        """La evidencia no puede depender de una única cadena global."""
+        cuerpo = self.recursos[("terraform_data", "validacion_waf")]
+        self.assertIn("local.modo_efectivo", cuerpo)
+        self.assertIn("alltrue", cuerpo)  # precondition de defensa en profundidad
+        self.assertIn('output "modos_efectivos"', self.outs)
+        self.assertIn("local.modo_efectivo", self.outs)
+        # La descripción de la WebACL refleja los tres modos efectivos, no var.modo.
+        acl = self.recursos[("aws_wafv2_web_acl", "principal")]
+        self.assertIn("local.modo_rate_limit", atributos(acl).get("description", ""))
+        self.assertIn("local.modo_common", atributos(acl).get("description", ""))
+        self.assertIn("local.modo_bad_inputs", atributos(acl).get("description", ""))
 
     def test_rate_limit_condicional_por_scope(self) -> None:
         cuerpo = self.recursos[("aws_wafv2_web_acl", "principal")]
@@ -291,6 +328,61 @@ class EntornoH08I(unittest.TestCase):
         self.assertRegex(self.variables["cloudfront_certificado_acm_arn"], r'default\s*=\s*""')
         self.assertRegex(self.variables["cloudfront_dominios_alternativos"], r"default\s*=\s*\[\]")
         self.assertRegex(self.variables["cloudfront_minimum_protocol_version"], r'default\s*=\s*"TLSv1.2_2021"')
+
+
+class OverridesWafEnElEntorno(unittest.TestCase):
+    """H09-90 §5: un apply rutinario NO puede activar Block (defaults seguros)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vars = variables(_leer(ENV / "variables.tf"))
+        cls.main = _leer(ENV / "main.tf")
+
+    def test_defaults_nulos_heredan_el_modo_vigente(self) -> None:
+        self.assertRegex(self.vars["waf_modo"], r'default\s*=\s*"count"')
+        for nombre in ("waf_modo_rate_limit", "waf_modo_common", "waf_modo_bad_inputs"):
+            texto = self.vars[nombre]
+            self.assertIn("default     = null", texto, nombre)
+            self.assertNotIn('default     = "block"', texto, nombre)
+            self.assertIn("== null ? true :", texto, nombre)
+
+    def test_entorno_pasa_los_tres_overrides_al_modulo(self) -> None:
+        modulo = self.main.split('module "waf"', 1)[1].split("\n}", 1)[0]
+        for atributo in (
+            "modo_rate_limit        = var.waf_modo_rate_limit",
+            "modo_common            = var.waf_modo_common",
+            "modo_bad_inputs        = var.waf_modo_bad_inputs",
+            "modo                   = var.waf_modo",
+        ):
+            self.assertIn(atributo, modulo)
+
+    def test_output_del_entorno_expone_modos_efectivos(self) -> None:
+        self.assertIn("modos_efectivos = module.waf.modos_efectivos", self.main)
+
+    def test_banco_terraform_cubre_la_matriz_de_modos(self) -> None:
+        banco = RAIZ / "tests" / "fixtures" / "terraform" / "waf_modos"
+        self.assertTrue((banco / "main.tf").is_file())
+        self.assertTrue((banco / "waf_modos.tftest.hcl").is_file())
+        texto = _leer(banco / "waf_modos.tftest.hcl")
+        for caso in (
+            "omitidas_heredan_count",
+            "null_explicito_hereda",
+            "count_explicito",
+            "rate_limit_block_gestionadas_count",
+            "block_global",
+            "global_block_con_override_count",
+            "invalido_rechazado",
+            "invalido_gestionada_rechazado",
+        ):
+            self.assertIn(caso, texto)
+        # Instancia el módulo real, no una copia de las expresiones.
+        self.assertIn('source = "../../../../infra/terraform/modules/waf"', _leer(banco / "main.tf"))
+
+    def test_ci_ejecuta_el_banco_de_modos(self) -> None:
+        workflow = _leer(RAIZ / ".github" / "workflows" / "go-backend.yml")
+        self.assertIn("Matriz de modos WAF (terraform test)", workflow)
+        self.assertIn("working-directory: tests/fixtures/terraform/waf_modos", workflow)
+        self.assertIn("terraform test", workflow)
 
 
 if __name__ == "__main__":

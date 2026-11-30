@@ -130,7 +130,14 @@ data "aws_iam_policy_document" "kms_alertas" {
       identifiers = ["cloudwatch.amazonaws.com"]
     }
 
-    actions   = ["kms:GenerateDataKey*"]
+    # H09-90: CloudWatch necesita AMBOS permisos para publicar en un topic
+    # cifrado con CMK. La documentacion oficial (re:Post "Configure a
+    # CloudWatch alarm with an encrypted SNS topic") indica literalmente
+    # "grant CloudWatch the required kms:Decrypt and kms:GenerateDataKey*
+    # permissions". Sin `kms:Decrypt` la accion de alarma falla con
+    # "Failed to execute action arn:aws:sns:..." y no se entrega ninguna
+    # notificacion, aunque la alarma evalue correctamente.
+    actions   = ["kms:GenerateDataKey*", "kms:Decrypt"]
     resources = ["*"]
 
     condition {

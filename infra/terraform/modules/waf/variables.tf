@@ -56,6 +56,10 @@ variable "modo" {
   description = <<-EOT
     `count` (por defecto) evalúa y publica métricas sin bloquear; `block` aplica
     la acción. La transición exige Gate y revisión de falsos positivos.
+
+    Es el modo por defecto de TODAS las reglas. Desde H09-90 cada regla puede
+    sobrescribirlo con `modo_rate_limit`, `modo_common` y `modo_bad_inputs`,
+    de modo que la transición a Block es gradual e independiente.
   EOT
   type        = string
   default     = "count"
@@ -63,6 +67,55 @@ variable "modo" {
   validation {
     condition     = contains(["count", "block"], var.modo)
     error_message = "modo debe ser count o block."
+  }
+}
+
+variable "modo_rate_limit" {
+  description = <<-EOT
+    Modo de la regla `rate-limit-ip`. `null` (por defecto) hereda `var.modo`,
+    conservando el comportamiento previo a H09-90.
+
+    Activar `block` en esta regla exige verificar el límite efectivo, la ventana
+    de evaluación y el riesgo de IP compartida (CGNAT/NAT corporativo).
+  EOT
+  type        = string
+  default     = null
+
+  validation {
+    # `? :` evalua solo la rama elegida: con null no se ejecuta `contains`, que
+    # rechazaria el argumento. Verificado con `terraform validate` y con el
+    # banco de pruebas de modos (tests/infra/terraform/banco_modos_waf).
+    condition     = var.modo_rate_limit == null ? true : contains(["count", "block"], var.modo_rate_limit)
+    error_message = "modo_rate_limit debe ser count, block o null."
+  }
+}
+
+variable "modo_common" {
+  description = <<-EOT
+    Modo de `AWSManagedRulesCommonRuleSet`. `null` (por defecto) hereda `var.modo`.
+    Se mantiene en `count` hasta disponer de evidencia de falsos positivos con
+    tráfico Android real.
+  EOT
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.modo_common == null ? true : contains(["count", "block"], var.modo_common)
+    error_message = "modo_common debe ser count, block o null."
+  }
+}
+
+variable "modo_bad_inputs" {
+  description = <<-EOT
+    Modo de `AWSManagedRulesKnownBadInputsRuleSet`. `null` (por defecto) hereda
+    `var.modo`.
+  EOT
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.modo_bad_inputs == null ? true : contains(["count", "block"], var.modo_bad_inputs)
+    error_message = "modo_bad_inputs debe ser count, block o null."
   }
 }
 

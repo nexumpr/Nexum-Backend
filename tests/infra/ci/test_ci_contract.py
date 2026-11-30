@@ -186,9 +186,21 @@ class TrabajosObligatorios(unittest.TestCase):
         ):
             self.assertIn(comando, self.bloque, comando)
 
-    def test_cobertura_dominio_umbral_80(self) -> None:
-        self.assertIn("cobertura_dominio.py coverage.out --umbral 80", self.bloque)
+    def test_cobertura_dominio_umbral_90(self) -> None:
+        self.assertIn("cobertura_dominio.py coverage.out --umbral 90", self.bloque)
         self.assertIn("-coverpkg=all", self.bloque)
+
+    def test_cobertura_insuficiente_bloquea_el_merge(self) -> None:
+        """H09-90 §6: el umbral debe propagarse hasta el nodo terminal."""
+        bloques = _bloques_jobs(self.texto)
+        calidad = "\n".join(bloques["calidad"])
+        paso = calidad.split("Cobertura del dominio", 1)[1].split("- name:", 1)[0]
+        self.assertIn("--umbral 90", paso)
+        # Un fallo de cobertura no puede quedar como warning.
+        self.assertNotIn("continue-on-error", paso)
+        self.assertNotIn("|| true", paso)
+        self.assertIn("calidad", _needs(bloques["quality-gate"]))
+        self.assertIn("quality-gate", _needs(bloques["ci-success"]))
 
     def test_atestacion_slsa_solo_en_jobs_publicadores(self) -> None:
         bloques = _bloques_jobs(self.texto)

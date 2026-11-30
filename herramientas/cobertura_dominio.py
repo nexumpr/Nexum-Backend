@@ -7,7 +7,7 @@ repetidos cuando se combinan varios binarios de test: se deduplica por localizac
 tomando el máximo de ejecuciones, igual que hace `go tool cover`.
 
 Uso:
-    python3 herramientas/cobertura_dominio.py coverage.out [--umbral 80]
+    python3 herramientas/cobertura_dominio.py coverage.out [--umbral 90]
 
 Salida: tabla por paquete y total. Código de salida 1 si no alcanza el umbral o si
 el perfil no contiene bloques del dominio (falla cerrado). No consulta AWS.
@@ -84,7 +84,7 @@ def evaluar(perfil: Path, umbral: float) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Umbral de cobertura del dominio (I-080)")
     parser.add_argument("perfil", type=Path)
-    parser.add_argument("--umbral", type=float, default=80.0)
+    parser.add_argument("--umbral", type=float, default=90.0)
     args = parser.parse_args(argv)
     if args.umbral <= 0 or args.umbral > 100:
         print("umbral fuera de rango (0, 100]")

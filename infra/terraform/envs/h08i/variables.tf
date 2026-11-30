@@ -309,13 +309,52 @@ variable "waf_scope" {
 }
 
 variable "waf_modo" {
-  description = "count (observación, por defecto) o block (mitigación tras Gate y revisión de falsos positivos)"
+  description = "count (observación, por defecto) o block (mitigación tras Gate y revisión de falsos positivos). Modo por defecto de todas las reglas; cada regla puede sobrescribirlo con waf_modo_rate_limit / waf_modo_common / waf_modo_bad_inputs."
   type        = string
   default     = "count"
 
   validation {
     condition     = contains(["count", "block"], var.waf_modo)
     error_message = "waf_modo debe ser count o block."
+  }
+}
+
+# H09-90 §5: override por regla con HERENCIA segura.
+#
+# `default = null` -> la regla hereda `waf_modo` (vigente: `count`). Un apply
+# rutinario (p.ej. para corregir KMS) NO puede activar Block por accidente.
+# La activacion productiva se fija de forma explicita en el tfvars de custodia
+# bajo su propio Gate (ver GATE_H08I_H09_WAF_RATE_LIMIT_BLOCK.md).
+variable "waf_modo_rate_limit" {
+  description = "Modo de la regla rate-limit-ip (H09-90 §5). null (por defecto) hereda waf_modo, hoy count. Activar block exige tfvars de custodia y Gate especifico con evidencia de trafico y riesgo CGNAT; rollback: count."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.waf_modo_rate_limit == null ? true : contains(["count", "block"], var.waf_modo_rate_limit)
+    error_message = "waf_modo_rate_limit debe ser count, block o null."
+  }
+}
+
+variable "waf_modo_common" {
+  description = "Modo de AWSManagedRulesCommonRuleSet. null (por defecto) hereda waf_modo, hoy count, hasta evidencia de falsos positivos con trafico Android real."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.waf_modo_common == null ? true : contains(["count", "block"], var.waf_modo_common)
+    error_message = "waf_modo_common debe ser count, block o null."
+  }
+}
+
+variable "waf_modo_bad_inputs" {
+  description = "Modo de AWSManagedRulesKnownBadInputsRuleSet. null (por defecto) hereda waf_modo, hoy count."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.waf_modo_bad_inputs == null ? true : contains(["count", "block"], var.waf_modo_bad_inputs)
+    error_message = "waf_modo_bad_inputs debe ser count, block o null."
   }
 }
 

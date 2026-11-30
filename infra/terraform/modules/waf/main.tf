@@ -43,13 +43,30 @@ locals {
   nombre        = "${var.proyecto}-${var.entorno}"
   metric_prefix = "${local.nombre}-waf"
   es_global     = var.scope == "CLOUDFRONT"
-  bloqueo       = var.modo == "block"
   activo        = var.habilitar
 
-  # Reglas administradas de AWS. `vendor_name` es siempre AWS.
+  # H09-90 §5: modo efectivo POR REGLA. `null` hereda `var.modo`, de modo que
+  # el comportamiento previo se conserva cuando no se especifica nada. Así la
+  # transición a Block es gradual (p.ej. rate-limit Block y gestionadas Count)
+  # sin activar simultáneamente las tres reglas.
+  modo_rate_limit = coalesce(var.modo_rate_limit, var.modo)
+  modo_common     = coalesce(var.modo_common, var.modo)
+  modo_bad_inputs = coalesce(var.modo_bad_inputs, var.modo)
+
+  # Fuente única de verdad de los modos efectivos: alimenta las guardas, los
+  # outputs y (por tanto) la evidencia de que no se declara Block global cuando
+  # sólo una regla lo está.
+  modo_efectivo = {
+    rate_limit = local.modo_rate_limit
+    common     = local.modo_common
+    bad_inputs = local.modo_bad_inputs
+  }
+
+  # Reglas administradas de AWS. `vendor_name` es siempre AWS. `modo` fija el
+  # override_action de cada regla de forma independiente.
   reglas_gestionadas = [
-    { nombre = "AWSManagedRulesCommonRuleSet", clave = "common", prioridad = 10, metrica = "common" },
-    { nombre = "AWSManagedRulesKnownBadInputsRuleSet", clave = "bad-inputs", prioridad = 20, metrica = "badinputs" },
+    { nombre = "AWSManagedRulesCommonRuleSet", clave = "common", prioridad = 10, metrica = "common", modo = local.modo_common },
+    { nombre = "AWSManagedRulesKnownBadInputsRuleSet", clave = "bad-inputs", prioridad = 20, metrica = "badinputs", modo = local.modo_bad_inputs },
   ]
 
   # Etiquetas de WAF: nombre y trazabilidad de la spec. Admiten tags reales.
@@ -67,6 +84,7 @@ resource "terraform_data" "validacion_waf" {
   input = {
     scope         = var.scope
     modo          = var.modo
+    modo_efectivo = local.modo_efectivo
     rate_limit    = var.rate_limit
     region_global = var.region_global
     logging       = var.habilitar_logging
@@ -89,6 +107,16 @@ resource "terraform_data" "validacion_waf" {
     precondition {
       condition     = contains(["count", "block"], var.modo)
       error_message = "modo debe ser 'count' (observación) o 'block' (mitigación). Empezar en count."
+    }
+
+    precondition {
+      # Defensa en profundidad: los modos efectivos (tras heredar var.modo)
+      # deben ser válidos, aunque las validaciones de variable ya lo imponen con
+      # valores explícitos. `null` nunca llega aquí porque coalesce lo resuelve.
+      condition = alltrue([
+        for m in values(local.modo_efectivo) : contains(["count", "block"], m)
+      ])
+      error_message = "Cada modo efectivo (rate-limit, common, bad-inputs) debe ser count o block."
     }
 
     precondition {
@@ -119,8 +147,10 @@ resource "aws_wafv2_web_acl" "principal" {
   count    = local.activo ? 1 : 0
   provider = aws.global
 
-  name        = "${local.nombre}-api"
-  description = "Nexum API rate limit y reglas administradas en modo ${var.modo} H09-2"
+  name = "${local.nombre}-api"
+  # Caracteres permitidos por AWS WAF para `description` (sin (), $ ni llaves
+  # literales): el valor renderizado solo usa letras, digitos, espacios, '=' y '-'.
+  description = "Nexum API WAF H09-90 modos rate-limit=${local.modo_rate_limit} common=${local.modo_common} bad-inputs=${local.modo_bad_inputs}"
   scope       = var.scope
 
   default_action {
@@ -135,14 +165,14 @@ resource "aws_wafv2_web_acl" "principal" {
     priority = 0
 
     dynamic "action" {
-      for_each = local.bloqueo ? [] : [1]
+      for_each = local.modo_rate_limit == "block" ? [] : [1]
       content {
         count {}
       }
     }
 
     dynamic "action" {
-      for_each = local.bloqueo ? [1] : []
+      for_each = local.modo_rate_limit == "block" ? [1] : []
       content {
         block {}
       }
@@ -179,12 +209,12 @@ resource "aws_wafv2_web_acl" "principal" {
 
       override_action {
         dynamic "count" {
-          for_each = local.bloqueo ? [] : [1]
+          for_each = rule.value.modo == "block" ? [] : [1]
           content {}
         }
 
         dynamic "none" {
-          for_each = local.bloqueo ? [1] : []
+          for_each = rule.value.modo == "block" ? [1] : []
           content {}
         }
       }

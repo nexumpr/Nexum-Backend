@@ -58,8 +58,11 @@ class CmkYSns(_TieneRecurso, unittest.TestCase):
         self.assertIn('values   = ["arn:aws:cloudwatch:${var.region}:${local.cuenta_id}:alarm:*"]', politica)
         self.assertIn("values   = [local.topic_arn]", politica)
         self.assertIn('variable = "aws:SourceAccount"', politica)
-        self.assertIn('actions   = ["kms:GenerateDataKey*"]', politica)
+        # H09-90: CloudWatch necesita GenerateDataKey* Y Decrypt para publicar en
+        # un topic cifrado; sólo GenerateDataKey* produce "Failed to execute
+        # action" en cada transición de alarma.
         self.assertIn('actions   = ["kms:GenerateDataKey*", "kms:Decrypt"]', politica)
+        self.assertNotIn('actions   = ["kms:GenerateDataKey*"]', politica)
         self.assertIn('identifiers = ["arn:aws:iam::${local.cuenta_id}:root"]', politica)
 
     def test_topic_cifrado_y_politica_de_minimo_privilegio(self) -> None:
@@ -197,6 +200,118 @@ class CableadoDeEntorno(unittest.TestCase):
     def test_alarmas_fcm_opt_in_por_variable(self) -> None:
         self.assertIn("habilitar_alarmas_fcm  = var.observabilidad_fcm_habilitar_alarmas", self.main)
         self.assertIn("habilitar_metricas_fcm = var.observabilidad_fcm_habilitar_metricas", self.main)
+
+
+def _statements(politica: str) -> list[str]:
+    """Extrae los bloques `statement { ... }` con conteo de llaves y salto de cadenas."""
+    bloques: list[str] = []
+    indice = 0
+    while True:
+        inicio = politica.find("statement {", indice)
+        if inicio < 0:
+            break
+        i = politica.index("{", inicio)
+        nivel = 0
+        while i < len(politica):
+            c = politica[i]
+            if c == '"':
+                i += 1
+                while i < len(politica) and politica[i] != '"':
+                    if politica[i] == "\\":
+                        i += 1
+                    i += 1
+            elif c == "{":
+                nivel += 1
+            elif c == "}":
+                nivel -= 1
+                if nivel == 0:
+                    break
+            i += 1
+        bloques.append(politica[inicio : i + 1])
+        indice = i + 1
+    return bloques
+
+
+def _statement(politica: str, sid: str) -> str:
+    for bloque in _statements(politica):
+        if re.search(rf'\bsid\s*=\s*"{re.escape(sid)}"', bloque):
+            return bloque
+    raise AssertionError(f"statement {sid!r} no encontrado")
+
+
+class PoliticasDeAlarmaPorEnunciado(unittest.TestCase):
+    """H09-90 §3: se inspecciona el enunciado EXACTO de CloudWatch, no una cadena suelta.
+
+    Una prueba que sólo busque `kms:Decrypt` en cualquier parte de la política
+    aprobaría aunque el permiso estuviera concedido a otro principal o sin
+    condiciones. Aquí se aísla cada `statement` por su `sid`.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.main = _leer(MODULO / "main.tf")
+        cls.kms = cls.main.split('data "aws_iam_policy_document" "kms_alertas"')[1].split('resource "aws_kms_key"')[0]
+        cls.sns = cls.main.split('data "aws_iam_policy_document" "sns_alertas"')[1].split('resource "aws_sns_topic_policy"')[0]
+
+    def test_cloudwatch_tiene_decrypt_y_generate_en_su_propio_enunciado(self) -> None:
+        cw = _statement(self.kms, "CloudWatchCifraMensajesDeAlarma")
+        self.assertIn('identifiers = ["cloudwatch.amazonaws.com"]', cw)
+        self.assertIn("effect = \"Allow\"", cw)
+        acciones = re.search(r"actions\s*=\s*\[(.*?)\]", cw, re.S)
+        self.assertIsNotNone(acciones)
+        conjunto = {a.strip().strip('"') for a in acciones.group(1).split(",") if a.strip()}
+        self.assertEqual(conjunto, {"kms:GenerateDataKey*", "kms:Decrypt"}, conjunto)
+        # Sin comodín total ni principal amplio.
+        self.assertNotIn("kms:*", cw)
+        self.assertNotIn('identifiers = ["*"]', cw)
+        self.assertNotIn("NotPrincipal", cw)
+        self.assertNotIn("NotAction", cw)
+
+    def test_cloudwatch_conserva_las_condiciones_restrictivas(self) -> None:
+        cw = _statement(self.kms, "CloudWatchCifraMensajesDeAlarma")
+        self.assertIn('test     = "ArnLike"', cw)
+        self.assertIn('variable = "aws:SourceArn"', cw)
+        self.assertIn("arn:aws:cloudwatch:${var.region}:${local.cuenta_id}:alarm:*", cw)
+        self.assertIn('test     = "StringEquals"', cw)
+        self.assertIn('variable = "aws:SourceAccount"', cw)
+        self.assertIn("values   = [local.cuenta_id]", cw)
+
+    def test_sns_conserva_permisos_legitimos_sobre_la_clave(self) -> None:
+        sns = _statement(self.kms, "SnsUsaLaClaveDelTopic")
+        self.assertIn('identifiers = ["sns.amazonaws.com"]', sns)
+        acciones = re.search(r"actions\s*=\s*\[(.*?)\]", sns, re.S)
+        conjunto = {a.strip().strip('"') for a in acciones.group(1).split(",") if a.strip()}
+        self.assertEqual(conjunto, {"kms:GenerateDataKey*", "kms:Decrypt"})
+        self.assertIn("aws:SourceArn", sns)
+        self.assertIn("values   = [local.topic_arn]", sns)
+        self.assertIn("aws:SourceAccount", sns)
+        self.assertNotIn("NotPrincipal", sns)
+
+    def test_administracion_de_la_cmk_disponible_para_rollback(self) -> None:
+        admin = _statement(self.kms, "AdministracionDeLaCuenta")
+        self.assertIn("arn:aws:iam::${local.cuenta_id}:root", admin)
+        self.assertIn('actions   = ["kms:*"]', admin)
+        # El comodín queda acotado a la cuenta propietaria, no a "*".
+        self.assertNotIn('identifiers = ["*"]', admin)
+
+    def test_no_hay_enunciados_con_principal_comodin(self) -> None:
+        for bloque in _statements(self.kms):
+            self.assertNotIn('identifiers = ["*"]', bloque)
+        self.assertEqual(len(_statements(self.kms)), 3)
+
+    def test_topic_policy_cloudwatch_solo_publica_con_origen_acotado(self) -> None:
+        cw = _statement(self.sns, "PermitirPublicarAlarmasCloudWatch")
+        self.assertIn('identifiers = ["cloudwatch.amazonaws.com"]', cw)
+        self.assertIn('actions   = ["sns:Publish"]', cw)
+        self.assertIn("resources = [local.topic_arn]", cw)
+        self.assertIn("alarm:*", cw)
+        self.assertIn('variable = "aws:SourceAccount"', cw)
+        self.assertNotIn('identifiers = ["*"]', cw)
+
+    def test_topic_policy_conserva_la_administracion_de_la_cuenta(self) -> None:
+        admin = _statement(self.sns, "AdministracionDeLaCuenta")
+        for accion in ("sns:GetTopicAttributes", "sns:DeleteTopic", "sns:Subscribe", "sns:Publish"):
+            self.assertIn(accion, admin)
 
 
 if __name__ == "__main__":

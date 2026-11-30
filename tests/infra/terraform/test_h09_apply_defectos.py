@@ -53,9 +53,12 @@ class DefectosApplyH09(unittest.TestCase):
         texto = (RAIZ / "infra/terraform/modules/waf/main.tf").read_text(encoding="utf-8")
         coincidencia = re.search(r'description\s*=\s*"([^"]*)"', texto)
         self.assertIsNotNone(coincidencia)
-        descripcion = coincidencia.group(1).replace("${var.modo}", "count")
+        # H09-90: la descripcion interpola los modos efectivos por regla. Se
+        # valida el VALOR RENDERIZADO (sustituyendo cualquier ${...}), no el
+        # literal HCL, porque AWS valida el valor final.
+        descripcion = re.sub(r"\$\{[^}]+\}", "count", coincidencia.group(1))
         self.assertRegex(descripcion, PATRON_DESCRIPCION_WAF)
-        for prohibido in (";", "(", ")"):
+        for prohibido in (";", "(", ")", "$", "{", "}"):
             self.assertNotIn(prohibido, descripcion)
 
 

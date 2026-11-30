@@ -104,6 +104,61 @@ class CoberturaDominio(unittest.TestCase):
         r = self._ejecutar(perfil, 80)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    # --- H09-90 §6: el Quality Gate es 90 %, no 80 % -------------------------
+
+    def test_umbral_por_defecto_es_90_y_rechaza_80(self) -> None:
+        """Sin `--umbral`, un perfil al 80 % debe fallar: el default ya no es 80."""
+        perfil = self._perfil(
+            "mode: set\n"
+            + _linea("money/money.go", "1.1", "2.2", 8, 1)
+            + "\n"
+            + _linea("money/money.go", "3.1", "4.2", 2, 0)
+            + "\n"
+        )
+        r = self._ejecutar(perfil)  # sin --umbral
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("COBERTURA_DOMINIO_FAIL", r.stdout)
+        self.assertIn("umbral 90.0%", r.stdout)
+
+    def test_umbral_90_positiva(self) -> None:
+        perfil = self._perfil(
+            "mode: set\n"
+            + _linea("money/money.go", "1.1", "2.2", 9, 1)
+            + "\n"
+            + _linea("money/money.go", "3.1", "4.2", 1, 0)
+            + "\n"
+        )
+        r = self._ejecutar(perfil, 90)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("COBERTURA_DOMINIO_PASS", r.stdout)
+        self.assertIn("90.0%", r.stdout)
+
+    def test_umbral_90_negativa(self) -> None:
+        """88.9 % < 90 %: el código de salida debe ser 1 (no warning)."""
+        perfil = self._perfil(
+            "mode: set\n"
+            + _linea("money/money.go", "1.1", "2.2", 8, 1)
+            + "\n"
+            + _linea("money/money.go", "3.1", "4.2", 1, 0)
+            + "\n"
+        )
+        r = self._ejecutar(perfil, 90)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("COBERTURA_DOMINIO_FAIL", r.stdout)
+
+    def test_denominador_no_ignora_bloques_sin_ejecutar(self) -> None:
+        """El total incluye bloques no cubiertos: no se puede inflar la métrica."""
+        perfil = self._perfil(
+            "mode: set\n"
+            + _linea("money/money.go", "1.1", "2.2", 1, 1)
+            + "\n"
+            + _linea("financial/split.go", "3.1", "4.2", 19, 0)
+            + "\n"
+        )
+        r = self._ejecutar(perfil, 90)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("5.0%", r.stdout)  # 1/20, no 100 % ni exclusión del archivo
+
 
 if __name__ == "__main__":
     unittest.main()
