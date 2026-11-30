@@ -488,6 +488,22 @@ class RateLimitBlockReversible(unittest.TestCase):
         ):
             self.assertIn(caso, texto)
 
+    def test_banco_declara_y_cablea_el_interruptor(self) -> None:
+        """El fixture raíz debe declarar la variable y pasarla al módulo.
+
+        Sin esto, `variables { waf_rate_limit_bloquea = true }` en el .tftest
+        se ignora ("Value for undeclared variable") y el módulo recibe el
+        default `false`: los casos 10 y 12 fallarían en `terraform test`.
+        """
+        fixture = RAIZ / "tests" / "fixtures" / "terraform" / "waf_modos" / "main.tf"
+        texto = _leer(fixture)
+        declarada = variables(texto)
+        self.assertIn("waf_rate_limit_bloquea", declarada)
+        self.assertIn("type    = bool", declarada["waf_rate_limit_bloquea"])
+        self.assertIn("default = false", declarada["waf_rate_limit_bloquea"])
+        modulo = bloque(texto, 'module "waf"')
+        self.assertIn("waf_rate_limit_bloquea = var.waf_rate_limit_bloquea", modulo)
+
 
 if __name__ == "__main__":
     unittest.main()
