@@ -138,6 +138,10 @@ jobs:
         run: |
           go test ./tests/... -coverpkg=all -coverprofile=coverage.out -count=1 -timeout 600s
           python3 herramientas/cobertura_dominio.py coverage.out --umbral 90
+      - name: Mutacion Go real con overlay (Q3, falla cerrado)
+        # Cada mutante se inyecta con `go test -overlay`; el arbol no se altera.
+        # Falla si algun mutante sobrevive, no aplica o no compila.
+        run: python3 herramientas/mutacion_go.py --umbral 0.8
 
       - name: Publicar cobertura
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
