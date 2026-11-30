@@ -33,6 +33,14 @@ terraform {
 locals {
   nombre   = "${var.proyecto}-${var.entorno}"
   subredes = [for az in sort(keys(var.subnet_ids)) : var.subnet_ids[az]]
+
+  # Rotación de la contraseña RBAC en dos fases (H09). La lista
+  # `passwords_aplicacion` tiene prioridad; si está vacía se conserva la
+  # contraseña individual de I-050 (retrocompatibilidad). Se emite en el orden
+  # recibido —antigua primero y nueva después— por legibilidad del plan; el
+  # proveedor AWS modela `passwords` como un conjunto y ElastiCache no define
+  # un orden de rotación: durante la fase A ambas contraseñas son válidas.
+  passwords_efectivas = length(var.passwords_aplicacion) > 0 ? var.passwords_aplicacion : compact([var.password_aplicacion])
 }
 
 resource "terraform_data" "validacion_redis" {
@@ -75,8 +83,23 @@ resource "terraform_data" "validacion_redis" {
     }
 
     precondition {
-      condition     = length(var.password_aplicacion) >= 16
-      error_message = "La contraseña RBAC debe tener al menos 16 caracteres y no se versiona (RFC-004 en despliegue)."
+      condition     = length(local.passwords_efectivas) >= 1 && length(local.passwords_efectivas) <= 2
+      error_message = "Se exige 1 o 2 contraseñas RBAC simultáneas; ElastiCache no admite más de 2 para rotar."
+    }
+
+    precondition {
+      condition     = length(distinct(local.passwords_efectivas)) == length(local.passwords_efectivas)
+      error_message = "Las contraseñas RBAC no pueden repetirse: un duplicado no aporta una segunda credencial válida."
+    }
+
+    precondition {
+      condition     = alltrue([for p in local.passwords_efectivas : length(p) >= 16])
+      error_message = "Cada contraseña RBAC debe tener al menos 16 caracteres; no se admite ninguna vacía (RFC-004 en despliegue)."
+    }
+
+    precondition {
+      condition     = var.password_aplicacion == "" || contains(local.passwords_efectivas, var.password_aplicacion)
+      error_message = "Si se declara `password_aplicacion` junto a `passwords_aplicacion`, debe figurar en la lista; no se ignora un valor en silencio."
     }
 
     precondition {
@@ -140,7 +163,7 @@ resource "aws_elasticache_user" "aplicacion" {
 
   authentication_mode {
     type      = "password"
-    passwords = [var.password_aplicacion]
+    passwords = local.passwords_efectivas
   }
 
   tags = merge(

@@ -2595,6 +2595,15 @@ Rama de integracion `chore/h08e-oleada2-integracion`; Gate `GATE_H08E_OLEADA_2` 
 - **Pendiente:** SNS/KMS y `alarm_actions`, apply del Launch Template + instance refresh y verificación de streams de ambas EC2. Sin apply en esta unidad; el agente no está desplegado.
 - **Estados:** `CODE_IMPLEMENTED=YES`; `AWS_NOT_RUN`; `OBSERVABILITY_VERIFIED=NO`.
 
+### H09 — endurecimiento HTTP de correlación y cabeceras (2026-11-29)
+
+- **Rama:** `fix/h09-hardening-http` desde `origin/main` `7724ca92fab87dad5889d63c64582235815a5d6b`. `AWS_NOT_RUN`; sin Terraform, despliegue ni cambios de contrato.
+- **D-110-01 corregido en código:** `traceparent` exige versión `00` exacta, `trace-id` 32 hex minúscula no nulo, `parent-id` 16 hex minúscula no nulo y flags 2 hex; `X-Request-ID` se acepta solo con 1–128 caracteres de `[A-Za-z0-9._:-]`. Cualquier valor inválido se reemplaza por un contexto raíz generado. El fallback de `TraceIDForResponse` y el `traceID` de E001 aplican la misma sanitización, y el servidor no emite cabeceras de correlación sin sanear.
+- **Superficie HTTP:** `ServerConfig.MaxHeaderBytes` fija 65 536 bytes (con fallback si la configuración parcial trae 0); se añaden `Content-Security-Policy`, `Referrer-Policy` y `Permissions-Policy`. HSTS sigue condicionado a TLS de origen.
+- **Pruebas reales:** `go build ./...`, `go vet ./...` y `go test ./... -count=1 -timeout 900s` PASS; pruebas nuevas de versión/hex/ceros/mayúsculas/flags/longitudes/controles y middleware. `go test -race` local `NOT_RUN` por ausencia de gcc; autoridad CI Linux.
+- **D-100-01/02 sin cambios:** el `middleware.RateLimiter` heredado sigue sin cablearse; los límites vivos son los distribuidos por ruta (D-429). No se declara rate limiting heredado como control productivo.
+- **Gitleaks:** el job escanea todas las refs y la rama pendiente `fix/h09-plan-guard` (PR #177) aporta 2 falsos positivos del fixture sintético; se replicó en `.gitleaks.toml` su excepción acotada (regla, ruta y valor exactos), sin allowlist global.
+- **Estados:** `D110_01_CODE_FIXED=YES`; `AWS_NOT_RUN`; `DEPLOY_NOT_RUN`; merge pendiente de `APRUEBO_MERGE_PR_<N>_SHA_<SHA40>`.
 
 ### H09-90+ — cierre KMS/SNS, tag/Release y guardia de planificacion (2026-11-30)
 

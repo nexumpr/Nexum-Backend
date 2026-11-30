@@ -517,7 +517,8 @@ module "redis" {
   sg_redis_id   = module.red.security_groups["redis"]
   sg_backend_id = module.red.security_groups["backend"]
 
-  password_aplicacion = var.redis_password_aplicacion
+  password_aplicacion  = var.redis_password_aplicacion
+  passwords_aplicacion = var.redis_passwords_aplicacion
 }
 
 output "redis" {

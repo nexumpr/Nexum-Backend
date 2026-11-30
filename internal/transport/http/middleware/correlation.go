@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/nexumpr/Nexum-Backend/internal/infrastructure/telemetry"
 )
@@ -31,8 +30,8 @@ func TraceIDForResponse(r *http.Request) string {
 			return span.RequestID
 		}
 	}
-	if id := strings.TrimSpace(r.Header.Get(telemetry.RequestIDHeader)); id != "" {
+	if id := telemetry.SanitizeRequestID(r.Header.Get(telemetry.RequestIDHeader)); id != "" {
 		return id
 	}
-	return strings.TrimSpace(r.Header.Get("X-Trace-ID"))
+	return telemetry.SanitizeRequestID(r.Header.Get("X-Trace-ID"))
 }
