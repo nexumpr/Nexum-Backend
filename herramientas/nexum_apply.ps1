@@ -48,6 +48,11 @@
 .PARAMETER Region
     Region esperada del backend.
 
+.PARAMETER MaxCreates
+    Maximo de recursos a crear que acepta la guardia (entero >= 0; por defecto 0,
+    igual que la guardia). Valor invalido aborta antes de cualquier accion. No
+    ampliar sin Gate (p. ej. 2 solo para WAF logging).
+
 .PARAMETER EvidenciaDir
     Directorio de evidencia (por defecto `dist/apply`).
 
@@ -69,6 +74,7 @@ param(
     [string]$EnvDir = 'infra/terraform/envs/h08i',
     [string]$Region = 'us-east-2',
     [string]$EvidenciaDir = 'dist/apply',
+    [ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0',
     # Se declara solo para poder rechazarla con un mensaje propio; nunca se usa.
     [switch]$AutoApprove,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto = @()
@@ -174,6 +180,7 @@ $argsGuardia = @($guardia, '--productivo', '--tfplan', $planAbs, '--sha-autoriza
     '--contexto', $VarFileFaseBase, $VarFileRelease, '--env-dir', $envAbs, '--region', $Region)
 foreach ($p in $PermitirRecurso) { $argsGuardia += @('--permitir', $p) }
 foreach ($w in $PermitirWafCambio) { $argsGuardia += @('--permitir-waf-cambio', $w) }
+$argsGuardia += @('--max-creates', $MaxCreates)
 
 Write-Host '[1/2] Guardia de planificacion'
 & py -3 @argsGuardia

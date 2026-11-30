@@ -53,7 +53,7 @@ Verificar el hash antes de borrar; si no coincide, **no borrar**:
 Remove-Item 'C:\Nexum-Custodia\H09-90-20261128\plan.json'
 
 (Get-FileHash 'C:\Proyectos\Nexum\Nexum-Backend\dist\h09\h09-v0221-plan.json' -Algorithm SHA256).Hash
-# esperado: B855112CE2E93C0783554AADEF223BBD178673A6307C6200057B87B2CBB9848
+# esperado: B855112CE2E93C0783554AADEF223BBDD178673A6307C6200057B87B2CBB9848
 Remove-Item 'C:\Proyectos\Nexum\Nexum-Backend\dist\h09\h09-v0221-plan.json'
 ```
 

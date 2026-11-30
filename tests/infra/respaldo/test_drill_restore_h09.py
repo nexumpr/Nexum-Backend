@@ -104,7 +104,16 @@ class ComandosSeguros(unittest.TestCase):
             restore[restore.index("--restore-date-time") + 1],
             self.datos["punto_restauracion_utc"],
         )
-        self.assertIn("--sse-specification-enabled", restore)
+        self.assertIn("--sse-specification-override", restore)
+        self.assertIn("--billing-mode-override", restore)
+        # Flags inexistentes en restore-table-to-point-in-time (AWS CLI v2).
+        self.assertNotIn("--billing-mode", restore)
+        self.assertNotIn("--sse-specification-enabled", restore)
+        for ruta in (DOC, DOC.parents[1] / "H08" / "COMANDOS_MANUALES_H09F.md"):
+            texto = ruta.read_text(encoding="utf-8")
+            self.assertNotRegex(texto, r"(?m)^\s*--(billing-mode|sse-specification-enabled)(?![-\w])", ruta.name)
+            self.assertNotIn("dynamodb scan", texto, ruta.name)
+            self.assertIn("--return-consumed-capacity", texto, ruta.name)
 
     def test_sin_scan(self) -> None:
         self.assertTrue(self.datos["consultas_sin_scan"])

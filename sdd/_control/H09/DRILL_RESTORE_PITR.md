@@ -54,19 +54,29 @@ aws dynamodb restore-table-to-point-in-time `
   --source-table-name $ORIGEN `
   --target-table-name $DESTINO `
   --restore-date-time "2026-12-01T02:00:00Z" `
-  --billing-mode PAY_PER_REQUEST `
-  --sse-specification-enabled `
+  --billing-mode-override PAY_PER_REQUEST `
+  --sse-specification-override Enabled=true,SSEType=KMS `
   --region $REGION --profile $PERFIL --output json
+# Sintaxis AWS CLI v2: --billing-mode-override y --sse-specification-override (NO existen --billing-mode ni
+# --sse-specification-enabled en este comando). Antes de ejecutar, el administrador confirma con la ayuda local
+# `aws dynamodb restore-table-to-point-in-time help` (solo lectura). Punto valido solo si se ejecuta >= 02:05Z.
+# restore-table-to-point-in-time no admite etiquetas: se aplican despues sobre la tabla DESTINO:
+$ARN = aws dynamodb describe-table --table-name $DESTINO --region $REGION --profile $PERFIL --query Table.TableArn --output text
+aws dynamodb tag-resource --resource-arn $ARN --tags Key=nexum:purpose,Value=restore-verification --region $REGION --profile $PERFIL
 
 # 3. Esperar ACTIVE (repetir cada 30 s; registrar hora de inicio y fin)
 aws dynamodb describe-table --table-name $DESTINO --region $REGION --profile $PERFIL --output json `
   --query "Table.{Status:TableStatus,Items:ItemCount,Size:TableSizeBytes,SSE:SSEDescription.Status}"
 
-# 4. Comprobaciones por partición sintética: Query con COUNT, nunca Scan
+# 4. Integridad por partición sintética: Query con COUNT, nunca Scan. El CLI v2 pagina solo (suma Count de
+#    todas las páginas; no usar --no-paginate) y se registra el consumo de capacidad.
 aws dynamodb query --table-name $DESTINO `
   --key-condition-expression "PK = :pk" `
   --expression-attribute-values '{":pk":{"S":"USER#<synthetic-user-id>"}}' `
-  --select COUNT --consistent-read --region $REGION --profile $PERFIL --output json
+  --select COUNT --consistent-read --return-consumed-capacity TOTAL --region $REGION --profile $PERFIL --output json
+# Misma Query (solo lectura, misma partición sintética) sobre $ORIGEN; los conteos solo se comparan si esa
+# partición no recibió escrituras entre el punto restaurado y la consulta. ItemCount de describe-table se
+# refresca ~cada 6 h: es indicativo, no prueba de integridad.
 
 # 5. Confirmar que la tabla origen no cambió
 aws dynamodb describe-table --table-name $ORIGEN --region $REGION --profile $PERFIL --output json `
@@ -146,6 +156,16 @@ resultado del drill siguen pendientes.
   cualquier acceso a datos reales, se detiene la validación, se elimina la tabla destino con el mismo
   procedimiento y se registra `FAIL`/`ABORTADO`.
 - **Nunca** se elimina, modifica o restaura sobre `NEXUM_CORE_H08I`.
+
+## 7.1 Evidencia previa y brecha (Q20/Q34)
+
+- **Satisfecho:** preflight de solo lectura 2026-11-30 (cuenta `713797602090`, PITR `ENABLED`, ventana
+  2026-11-10 a 2026-11-30, destino inexistente); contrato local del drill y restore sintético de 16 códigos
+  (`verificar_backup_restore.py`), que son fixtures y **no** una restauración real.
+- **Falta:** ningún restore AWS ejecutado; RTO/RPO no medidos; integridad de la tabla restaurada y limpieza no
+  demostradas; la sintaxis CLI de este documento está `NOT_VERIFIED` contra `help` local. Q20 y Q34 siguen
+  abiertos hasta ejecutar este drill con Gate. `medir-recuperacion` solo emite `CUMPLE_SIMULADO`.
+- Este documento sustituye al procedimiento con `Scan` de `COMANDOS_MANUALES_H09F.md` (H08).
 
 ## 8. Gate solicitado
 

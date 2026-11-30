@@ -44,6 +44,12 @@
 .PARAMETER Region
     Region esperada (por defecto us-east-2).
 
+.PARAMETER MaxCreates
+    Maximo de recursos a crear que la guardia acepta (entero >= 0; por defecto 0,
+    igual que `--max-creates` de la guardia). Un valor invalido aborta antes de
+    ejecutar nada. Debe coincidir con las creaciones autorizadas en `-Permitir`
+    (p. ej. 2 para WAF logging); no ampliar sin Gate.
+
 .EXAMPLE
     pwsh -File herramientas/procedimiento_apply_h09.ps1 -Modo plan `
         -Base C:\custodia\fase-base.tfvars -Release C:\custodia\release-v0221c.tfvars `
@@ -66,7 +72,8 @@ param(
     [string[]]$Permitir = @(),
     [string[]]$PermitirWaf = @(),
     [string]$ShaAutorizado,
-    [string]$Region = 'us-east-2'
+    [string]$Region = 'us-east-2',
+    [ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,6 +91,7 @@ if (-not (Test-Path $Custodia)) { Fallo "no existe la custodia $Custodia" }
 $argsGuardiaBase = @($guardia, '--env-dir', $envAbs)
 foreach ($p in $Permitir) { $argsGuardiaBase += @('--permitir', $p) }
 foreach ($w in $PermitirWaf) { $argsGuardiaBase += @('--permitir-waf-cambio', $w) }
+$argsGuardiaBase += @('--max-creates', $MaxCreates)
 
 if ($Modo -eq 'plan') {
     # 1. Preflight (debe terminar en 0 sin plan todavia)

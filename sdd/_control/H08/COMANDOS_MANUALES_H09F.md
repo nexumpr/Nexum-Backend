@@ -80,7 +80,11 @@ if ($LASTEXITCODE -eq 0) { throw "DESTINO_YA_EXISTE: $destino" }
 $inicio = Get-Date
 aws dynamodb restore-table-to-point-in-time `
   --source-table-name $origen --target-table-name $destino `
-  --restore-date-time $punto --billing-mode-override PAY_PER_REQUEST | Out-Null
+  --restore-date-time $punto --billing-mode-override PAY_PER_REQUEST `
+  --sse-specification-override Enabled=true,SSEType=KMS --region us-east-2 | Out-Null
+# Procedimiento UNICO de restore: este y sdd/_control/H09/DRILL_RESTORE_PITR.md (Query, sin Scan). Cuenta/region
+# us-east-2 deben confirmarse con `aws sts get-caller-identity` (713797602090). Etiqueta nexum:purpose: tag-resource
+# posterior sobre la tabla DESTINO (el restore no admite etiquetas).
 do { Start-Sleep -Seconds 10
      $st = aws dynamodb describe-table --table-name $destino --query 'Table.TableStatus' --output text
 } while ($st -ne 'ACTIVE' -and ((Get-Date) - $inicio).TotalMinutes -lt 60)
@@ -89,11 +93,18 @@ $rto = [math]::Round(((Get-Date) - $inicio).TotalSeconds, 1)
 Write-Output "RTO_SEGUNDOS=$rto PUNTO=$punto"
 
 # 3) Integridad SOLO por conteos y estructura (sin leer contenido financiero)
-$cOrigen  = aws dynamodb scan --table-name $origen  --select COUNT --query Count --output text
-$cDestino = aws dynamodb scan --table-name $destino --select COUNT --query Count --output text
+#    NUNCA Scan (ni en la tabla de produccion ni en la restaurada): Query COUNT sobre UNA particion sintetica.
+#    El CLI v2 pagina solo (suma Count); se registra el consumo de capacidad.
+$pkSintetica = '{":pk":{"S":"USER#<synthetic-user-id>"}}'   # marcador: sustituir por un ID sintetico acordado
+$cDestino = aws dynamodb query --table-name $destino --key-condition-expression 'PK = :pk' `
+  --expression-attribute-values $pkSintetica --select COUNT --consistent-read `
+  --return-consumed-capacity TOTAL --output json
+$cOrigen  = aws dynamodb query --table-name $origen  --key-condition-expression 'PK = :pk' `
+  --expression-attribute-values $pkSintetica --select COUNT --consistent-read `
+  --return-consumed-capacity TOTAL --output json
 aws dynamodb describe-table --table-name $destino `
   --query 'Table.{sse:SSEDescription.Status,keys:KeySchema}' --output json
-Write-Output "ITEMS_ORIGEN=$cOrigen ITEMS_DESTINO=$cDestino"
+Write-Output "QUERY_ORIGEN=$cOrigen QUERY_DESTINO=$cDestino"
 
 # 4) Borrado de la tabla temporal (unico recurso autorizado)
 aws dynamodb delete-table --table-name $destino | Out-Null

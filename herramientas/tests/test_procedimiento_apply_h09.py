@@ -78,6 +78,29 @@ class ContratoProcedimiento(unittest.TestCase):
         self.assertIn("detailed-exitcode", self.plano)
         self.assertIn("CAMBIOS_PENDIENTES", self.plano)
 
+    def test_max_creates_validado_con_default_cero_y_transmitido(self) -> None:
+        self.assertIn("[ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0'", self.plano)
+        self.assertIn("'--max-creates', $MaxCreates", self.plano)
+
+    def test_max_creates_invalido_aborta_antes_de_ejecutar(self) -> None:
+        import shutil
+        import subprocess
+        import tempfile
+
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            self.skipTest("pwsh no disponible")
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.tfvars"
+            f.write_text("a = 1\n", encoding="utf-8")
+            for valor in ("-1", "abc"):
+                r = subprocess.run(
+                    [pwsh, "-NoProfile", "-File", str(PS1), "-Modo", "plan", "-Base", str(f),
+                     "-Release", str(f), "-Custodia", d, "-MaxCreates", valor],
+                    capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(r.returncode, 0, valor)
+                self.assertNotIn("[1] Preflight", r.stdout, valor)
+
     def test_no_imprime_tfvars(self) -> None:
         self.assertNotIn("Get-Content $Base", self.plano)
         self.assertNotIn("Get-Content $Release", self.plano)

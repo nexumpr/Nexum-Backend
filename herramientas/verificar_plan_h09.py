@@ -915,6 +915,16 @@ def _resumen(plan: dict) -> str:
         ", ".join(f"{k}={v}" for k, v in sorted(cuenta.items())) + ")"
 
 
+def _entero_no_negativo(valor: str) -> int:
+    try:
+        n = int(valor)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"entero >= 0 requerido, recibido {valor!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"entero >= 0 requerido, recibido {n}")
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Guardia de planificacion Terraform H09 (fallo cerrado)")
     p.add_argument("--productivo", action="store_true",
@@ -927,7 +937,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--region", dest="region_esperada")
     p.add_argument("--permitir", action="append", default=[], metavar="ADDR|acciones|atributos")
     p.add_argument("--permitir-waf-cambio", action="append", default=[], choices=sorted(CATEGORIAS_WAF))
-    p.add_argument("--max-creates", type=int, default=0)
+    p.add_argument("--max-creates", type=_entero_no_negativo, default=0)
     p.add_argument(
         "--credenciales-sha256",
         default=None,
