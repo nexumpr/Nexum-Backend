@@ -67,6 +67,6 @@ func montarE038(d *dependenciasOleada2) {
 			slog.String("motivo", "cursor_key_unavailable"))
 	}
 
-	handler := nexumhttp.NewGoalsListHandler(servicio, d.Tokens, d.Authorizer, logger)
+	handler := nexumhttp.NewGoalsListHandler(servicio, d.Tokens, d.Authorizer, limitadorOleada2(d), logger)
 	d.Router.HandleFunc(http.MethodGet, "/goals", handler.ServeHTTP)
 }

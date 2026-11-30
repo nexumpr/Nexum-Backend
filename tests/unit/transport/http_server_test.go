@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexumpr/Nexum-Backend/internal/adapters/memory"
 	internalhttp "github.com/nexumpr/Nexum-Backend/internal/transport/http"
 	"github.com/nexumpr/Nexum-Backend/internal/transport/http/middleware"
 	"github.com/nexumpr/Nexum-Backend/pkg/httputil"
@@ -166,34 +165,31 @@ func TestHTTPServerStatusesAndErrors(t *testing.T) {
 		}
 	})
 
-	// 8. Validar 429 Too Many Requests con RateLimiter
+	// 8. Validar 429 Too Many Requests con la cuota distribuida en el borde
 	t.Run("Status 429 Too Many Requests con cabecera Retry-After", func(t *testing.T) {
-		sharedCache := memory.NewMemoryCache()
-		limiter := middleware.NewRateLimiter(sharedCache, 2, 1*time.Minute)
-		wrapped := limiter.Middleware()(handler)
+		// El middleware heredado por proceso (`middleware.RateLimiter`) se retiró: no estaba
+		// cableado y no coordinaba dos nodos. La cuota viva es `LimitadorRuta` (Redis) aplicada
+		// con `LimitarPorIP`/`LimitarPorUsuario`; aquí se fija el contrato del 429.
+		wrapped := internalhttp.LimitarPorIP(
+			limitadorFalso{permitido: false, retryAfter: 42 * time.Second},
+			"public_content",
+			func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) },
+		)
 
-		// Primeras 2 peticiones deben ser 200 OK
-		for i := 0; i < 2; i++ {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
-			req.RemoteAddr = "192.168.1.50:1234"
-			rec := httptest.NewRecorder()
-			wrapped.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("peticion %d debio ser 200, fue %d", i+1, rec.Code)
-			}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
+		req.RemoteAddr = "10.42.1.10:443"
+		req.Header.Set("X-Forwarded-For", "192.0.2.50, 10.42.1.10")
+		rec := httptest.NewRecorder()
+		wrapped.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("codigo esperado 429, obtenido %d", rec.Code)
 		}
-
-		// La tercera petición debe ser 429
-		req3 := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
-		req3.RemoteAddr = "192.168.1.50:1234"
-		rec3 := httptest.NewRecorder()
-		wrapped.ServeHTTP(rec3, req3)
-
-		if rec3.Code != http.StatusTooManyRequests {
-			t.Errorf("codigo esperado 429, obtenido %d", rec3.Code)
+		if retryAfter := rec.Header().Get("Retry-After"); retryAfter != "42" {
+			t.Fatalf("Retry-After inesperado: %q", retryAfter)
 		}
-		if retryAfter := rec3.Header().Get("Retry-After"); retryAfter == "" {
-			t.Error("se esperaba cabecera Retry-After presente en respuesta 429")
+		if !strings.Contains(rec.Body.String(), "RATE_LIMITED") {
+			t.Fatalf("el 429 debe usar el código contractual RATE_LIMITED: %s", rec.Body.String())
 		}
 	})
 

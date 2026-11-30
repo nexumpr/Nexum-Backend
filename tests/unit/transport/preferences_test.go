@@ -104,7 +104,7 @@ func e068HTTPHandler(store appPreferences.Store) *internalhttp.PreferencesHandle
 	if store != nil {
 		servicio = appPreferences.NewService(store).WithClock(func() time.Time { return e068HTTPAhora })
 	}
-	return internalhttp.NewPreferencesHandler(servicio, e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewPreferencesHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 // e068HTTPPeticion construye la petición GET autenticada con el token indicado.
@@ -228,10 +228,10 @@ func TestE068HTTPFallaCerrado(t *testing.T) {
 		nombre  string
 		handler *internalhttp.PreferencesHandler
 	}{
-		{"sin servicio", internalhttp.NewPreferencesHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"sin tokens", internalhttp.NewPreferencesHandler(appPreferences.NewService(store), nil, newE004Sesiones(), silencioso())},
-		{"sin autorizador", internalhttp.NewPreferencesHandler(appPreferences.NewService(store), e004TokensValidos(), nil, silencioso())},
-		{"sin almacen", internalhttp.NewPreferencesHandler(appPreferences.NewService(nil), e004TokensValidos(), newE004Sesiones(), silencioso())},
+		{"sin servicio", internalhttp.NewPreferencesHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"sin tokens", internalhttp.NewPreferencesHandler(appPreferences.NewService(store), nil, newE004Sesiones(), nil, silencioso())},
+		{"sin autorizador", internalhttp.NewPreferencesHandler(appPreferences.NewService(store), e004TokensValidos(), nil, nil, silencioso())},
+		{"sin almacen", internalhttp.NewPreferencesHandler(appPreferences.NewService(nil), e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
 	}
 	for _, caso := range casos {
 		t.Run(caso.nombre, func(t *testing.T) {
@@ -318,7 +318,7 @@ func e069HTTPHandler(store appPreferences.UpdateStore) *internalhttp.Preferences
 	if store != nil {
 		servicio = appPreferences.NewService(store).WithClock(func() time.Time { return e068HTTPAhora })
 	}
-	return internalhttp.NewPreferencesPatchHandler(servicio, e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewPreferencesPatchHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 // e069Peticion construye el PATCH autenticado con cuerpo JSON y If-Match opcional.
@@ -758,10 +758,10 @@ func TestE069HTTPFallaCerrado(t *testing.T) {
 		nombre  string
 		handler *internalhttp.PreferencesPatchHandler
 	}{
-		{"sin servicio", internalhttp.NewPreferencesPatchHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"sin tokens", internalhttp.NewPreferencesPatchHandler(appPreferences.NewService(store), nil, newE004Sesiones(), silencioso())},
-		{"sin autorizador", internalhttp.NewPreferencesPatchHandler(appPreferences.NewService(store), e004TokensValidos(), nil, silencioso())},
-		{"sin almacen", internalhttp.NewPreferencesPatchHandler(appPreferences.NewService(nil), e004TokensValidos(), newE004Sesiones(), silencioso())},
+		{"sin servicio", internalhttp.NewPreferencesPatchHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"sin tokens", internalhttp.NewPreferencesPatchHandler(appPreferences.NewService(store), nil, newE004Sesiones(), nil, silencioso())},
+		{"sin autorizador", internalhttp.NewPreferencesPatchHandler(appPreferences.NewService(store), e004TokensValidos(), nil, nil, silencioso())},
+		{"sin almacen", internalhttp.NewPreferencesPatchHandler(appPreferences.NewService(nil), e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
 	}
 	for _, caso := range casos {
 		t.Run(caso.nombre, func(t *testing.T) {

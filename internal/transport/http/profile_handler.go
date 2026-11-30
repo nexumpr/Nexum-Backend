@@ -40,6 +40,7 @@ func NewProfileHandler(
 	service *appProfile.Service,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *ProfileHandler {
 	if logger == nil {
@@ -47,7 +48,10 @@ func NewProfileHandler(
 	}
 	h := &ProfileHandler{service: service, logger: logger}
 	if service != nil && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.dispatch))
+		// Cuota distribuida por usuario (D-429, 120 req/min) con la clase `profile`.
+		// `LimitarPorUsuario` va DENTRO de la cadena autenticada porque necesita el `sub`.
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "profile", h.dispatch))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

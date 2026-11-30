@@ -83,13 +83,13 @@ func e013HTTPHandler(store *e013HTTPStore, sesiones ports.SessionAuthorizer) *in
 	if store != nil {
 		servicio = appProfile.NewService(store).WithUpdateStore(store)
 	}
-	return internalhttp.NewProfileHandler(servicio, e004TokensValidos(), sesiones, silencioso())
+	return internalhttp.NewProfileHandler(servicio, e004TokensValidos(), sesiones, nil, silencioso())
 }
 
 // e013HTTPHandlerSoloLectura compone el handler sin puerto de escritura (equivalente a un
 // montaje que sólo habilitó E012).
 func e013HTTPHandlerSoloLectura(store *e013HTTPStore, sesiones ports.SessionAuthorizer) *internalhttp.ProfileHandler {
-	return internalhttp.NewProfileHandler(appProfile.NewService(store), e004TokensValidos(), sesiones, silencioso())
+	return internalhttp.NewProfileHandler(appProfile.NewService(store), e004TokensValidos(), sesiones, nil, silencioso())
 }
 
 // e013Peticion construye la petición con `If-Match` cuando se indica un valor.

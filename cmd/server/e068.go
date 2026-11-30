@@ -61,6 +61,6 @@ func montarE068(d *dependenciasOleada) {
 			slog.String("motivo", "sin_persistencia_credenciales_o_autorizador"))
 	}
 
-	handler := nexumhttp.NewPreferencesHandler(servicio, tokens, autorizador, logger)
+	handler := nexumhttp.NewPreferencesHandler(servicio, tokens, autorizador, limitadorOleada1(d), logger)
 	d.Router.HandleFunc(http.MethodGet, "/users/me/preferences", handler.ServeHTTP)
 }

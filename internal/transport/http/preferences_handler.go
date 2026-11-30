@@ -38,6 +38,7 @@ func NewPreferencesHandler(
 	service *appPreferences.Service,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *PreferencesHandler {
 	if logger == nil {
@@ -45,7 +46,10 @@ func NewPreferencesHandler(
 	}
 	h := &PreferencesHandler{service: service, logger: logger}
 	if service != nil && service.Disponible() && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.serve))
+		// Cuota distribuida por usuario con la clase `user_preferences` (E068/E069). No se
+		// comparte con `preferences` de E057/E058: son dominios distintos.
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "user_preferences", h.serve))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

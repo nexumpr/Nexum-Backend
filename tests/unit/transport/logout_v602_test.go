@@ -238,7 +238,7 @@ func (a *e004Almacen) RevokeLogoutSession(_ context.Context, rev appIdentity.Log
 func e004Handler(almacen *e004Almacen, sesiones *e004Sesiones, tokens *e004Tokens) *internalhttp.LogoutHandler {
 	servicio := appIdentity.NewLogoutService(almacen).
 		WithClock(func() time.Time { return e004HTTPAhora })
-	return internalhttp.NewLogoutHandler(servicio, tokens, sesiones, silencioso())
+	return internalhttp.NewLogoutHandler(servicio, tokens, sesiones, nil, silencioso())
 }
 
 func e004TokensValidos() *e004Tokens {
@@ -433,14 +433,14 @@ func TestE004HTTPSinAutorizadorFallaCerrado(t *testing.T) {
 	servicio := appIdentity.NewLogoutService(newE004Almacen()).
 		WithClock(func() time.Time { return e004HTTPAhora })
 
-	handler := internalhttp.NewLogoutHandler(servicio, e004TokensValidos(), nil, silencioso())
+	handler := internalhttp.NewLogoutHandler(servicio, e004TokensValidos(), nil, nil, silencioso())
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, e004Peticion(http.MethodPost, "/api/v1/auth/logout", "jwt-valido", ""))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("sin autorizador de sesion debe ser 503, obtenido %d", rec.Code)
 	}
 
-	handlerSinTokens := internalhttp.NewLogoutHandler(servicio, nil, newE004Sesiones(), silencioso())
+	handlerSinTokens := internalhttp.NewLogoutHandler(servicio, nil, newE004Sesiones(), nil, silencioso())
 	recSinTokens := httptest.NewRecorder()
 	handlerSinTokens.ServeHTTP(recSinTokens, e004Peticion(http.MethodPost, "/api/v1/auth/logout", "jwt-valido", ""))
 	if recSinTokens.Code != http.StatusServiceUnavailable {

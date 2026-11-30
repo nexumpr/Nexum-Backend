@@ -27,6 +27,25 @@ import (
 // da el `fence` en DynamoDB.
 const claveLiderPurga = "nexum:v1:worker:e014:leader"
 
+// limitadorOleada2 construye el limitador distribuido de las rutas de la Oleada 2 con la
+// cuota común (120 req/min por usuario). Sin Redis devuelve nil: la cuota se omite
+// (fail-open) en lugar de simularse.
+func limitadorOleada2(d *dependenciasOleada2) nexumhttp.LimitadorRuta {
+	if d == nil || d.Redis == nil {
+		return nil
+	}
+	return cacheinfra.NewAuthRateLimiter(d.Redis, cuotaOleada1PorMinuto, time.Minute)
+}
+
+// limitadorOleada3 aplica la misma política a las rutas de la Oleada 3 que no tienen una
+// cuota propia declarada.
+func limitadorOleada3(d *dependenciasOleada3) nexumhttp.LimitadorRuta {
+	if d == nil || d.Redis == nil {
+		return nil
+	}
+	return cacheinfra.NewAuthRateLimiter(d.Redis, cuotaOleada1PorMinuto, time.Minute)
+}
+
 func init() {
 	// Se usa el registro global directamente: `registrarOleada2` puede no existir en todas
 	// las revisiones del andamiaje, y `registroOleada2Global.registrar` es la superficie
@@ -94,7 +113,7 @@ func montarE014(d *dependenciasOleada2) {
 			slog.String("motivo", "sin_persistencia_credenciales_o_autorizador"))
 	}
 
-	handler := nexumhttp.NewDeleteAccountHandler(servicio, tokens, autorizador, logger)
+	handler := nexumhttp.NewDeleteAccountHandler(servicio, tokens, autorizador, limitadorOleada2(d), logger)
 	// El estado del worker se consulta por petición: un worker caído no debe dejar el
 	// endpoint aceptando trabajos que nadie ejecutará.
 	protegido := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
