@@ -142,6 +142,12 @@ class DashboardYReconciliacion(unittest.TestCase):
         self.assertIn("local.widgets_dependencias", self.main)
         self.assertIn('"ThrottledRequests"', self.main)
         self.assertIn('"CurrConnections"', self.main)
+        # H09-90: la dimension real de CurrConnections es CacheClusterId, no
+        # ReplicationGroupId. Sin esto la alarma queda en ALARM por no tener
+        # datapoints y el dashboard muestra una serie vacia.
+        self.assertIn('"CacheClusterId"', self.main)
+        self.assertIn('CacheClusterId = "${var.redis_replication_group_id}-001"', self.main)
+        self.assertNotIn('ReplicationGroupId = var.redis_replication_group_id', self.main)
         # Condicional: solo si hay tabla/replication group reales.
         self.assertIn("var.dynamodb_table_name != \"\" || var.redis_replication_group_id != \"\"", self.main)
 
