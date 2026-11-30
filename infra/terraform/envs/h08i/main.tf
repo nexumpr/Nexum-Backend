@@ -525,6 +525,8 @@ module "redis" {
   # el plan por defecto no cambia; ver `sdd/_control/H08/REDIS_HA_H09.md`.
   habilitar_ha             = var.redis_habilitar_ha
   autorizacion_ha          = var.redis_autorizacion_ha
+  num_nodos                = var.redis_num_nodos
+  habilitar_failover       = var.redis_habilitar_failover
   aplicar_inmediatamente   = var.redis_aplicar_inmediatamente
   horas_proyeccion_ha      = var.redis_horas_proyeccion_ha
   creditos_disponibles_usd = var.redis_creditos_disponibles_usd
