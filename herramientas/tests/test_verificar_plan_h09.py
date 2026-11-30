@@ -316,6 +316,11 @@ class DefectoE_Contexto(unittest.TestCase):
         'redis_password_aplicacion = "0123456789abcdefghijklmnopqrstuv"\n'
         "desplegar_aplicacion = true\n"
     )
+    BASE_SIN_SINGULAR = (
+        'principal_operador_arn = "arn:aws:iam::713797602090:role/managed/AccountFullAccessRole"\n'
+        'redis_password_aplicacion = ""\n'
+        "desplegar_aplicacion = true\n"
+    )
     RELEASE = (
         'artefacto_s3_uri = "s3://b/releases/v0.22.1+abc"\n'
         'artefacto_sha256 = "' + "a" * 64 + '"\n'
@@ -323,6 +328,7 @@ class DefectoE_Contexto(unittest.TestCase):
         'unidad_sha256 = "' + "b" * 64 + '"\n'
         'secretos_version = "v3"\n'
     )
+    RELEASE_CON_LISTA = RELEASE + 'redis_passwords_aplicacion = ["Nueva#2"]\n'
     BACKEND = 'terraform {\n  backend "s3" {\n    bucket = "nexum-h08i-tfstate-713797602090"\n    key = "envs/h08i/terraform.tfstate"\n    region = "us-east-2"\n  }\n}\n'
 
     def setUp(self) -> None:
@@ -369,6 +375,50 @@ class DefectoE_Contexto(unittest.TestCase):
         b = self._f("fase-base.tfvars", self.BASE)
         r = self._f("release-v0221c.tfvars", self.RELEASE + 'principal_operador_arn = "arn:aws:iam::1:role/x"\n')
         self.assertTrue(any("RELEASE_REDEFINE" in e for e in guardia.verificar_contexto([b, r])))
+
+    def test_base_singular_vacio_con_lista_unica_ok(self) -> None:
+        b = self._f("fase-base.tfvars", self.BASE_SIN_SINGULAR)
+        r = self._f("release-v0221c.tfvars", self.RELEASE_CON_LISTA)
+        self.assertEqual(
+            guardia.verificar_contexto([b, r], env_dir=self.env, region_esperada="us-east-2"), []
+        )
+
+    def test_base_singular_vacio_con_lista_doble_ok(self) -> None:
+        b = self._f("fase-base.tfvars", self.BASE_SIN_SINGULAR)
+        r = self._f(
+            "release-v0221c.tfvars",
+            self.RELEASE + 'redis_passwords_aplicacion = ["Antigua#1", "Nueva#2"]\n',
+        )
+        self.assertEqual(
+            guardia.verificar_contexto([b, r], env_dir=self.env, region_esperada="us-east-2"), []
+        )
+
+    def test_base_singular_vacio_sin_lista_falla(self) -> None:
+        b = self._f("fase-base.tfvars", self.BASE_SIN_SINGULAR)
+        r = self._f("release-v0221c.tfvars", self.RELEASE)
+        self.assertTrue(
+            any("BASE_SINGULAR_VACIO_SIN_LISTA" in e for e in guardia.verificar_contexto([b, r]))
+        )
+
+    def test_base_singular_vacio_lista_tres_falla(self) -> None:
+        b = self._f("fase-base.tfvars", self.BASE_SIN_SINGULAR)
+        r = self._f(
+            "release-v0221c.tfvars",
+            self.RELEASE + 'redis_passwords_aplicacion = ["a", "b", "c"]\n',
+        )
+        self.assertTrue(
+            any("LISTA_INVALIDA" in e for e in guardia.verificar_contexto([b, r]))
+        )
+
+    def test_base_singular_vacio_release_redefine_falla(self) -> None:
+        b = self._f("fase-base.tfvars", self.BASE_SIN_SINGULAR)
+        r = self._f(
+            "release-v0221c.tfvars",
+            self.RELEASE_CON_LISTA + 'redis_password_aplicacion = ""\n',
+        )
+        self.assertTrue(
+            any("RELEASE_REDEFINE" in e for e in guardia.verificar_contexto([b, r]))
+        )
 
     def test_auto_tfvars_y_terraform_tfvars_rechazados(self) -> None:
         b = self._f("fase-base.tfvars", self.BASE)
