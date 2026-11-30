@@ -745,7 +745,7 @@ func TestSchedulerOleada5ReclamaEncolaYCompletaSinAWS(t *testing.T) {
 		"version":    schedAttrN(1),
 	})
 
-	var bitacora bytes.Buffer
+	var bitacora bufferConcurrente
 	logger := slog.New(slog.NewJSONHandler(&bitacora, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	router := nexumhttp.NewRouter()
 
@@ -1233,4 +1233,25 @@ func TestSchedulerOleada5ReinicioRecuperaLeaseVencido(t *testing.T) {
 	if activo, _ := schedBool(recordatorio, "active"); activo {
 		t.Fatalf("el recordatorio debía quedar inactivo: %v", recordatorio)
 	}
+}
+
+// bufferConcurrente serializa escrituras y lecturas del log de la prueba: el
+// scheduler y el latido de worker (telemetry.Latir) escriben en el mismo handler
+// desde goroutines distintas mientras la prueba lee el contenido. Un
+// bytes.Buffer desnudo produce un data race real bajo go test -race.
+type bufferConcurrente struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *bufferConcurrente) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *bufferConcurrente) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
