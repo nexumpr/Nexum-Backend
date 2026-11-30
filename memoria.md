@@ -2602,5 +2602,6 @@ Rama de integracion `chore/h08e-oleada2-integracion`; Gate `GATE_H08E_OLEADA_2` 
 - **Superficie HTTP:** `ServerConfig.MaxHeaderBytes` fija 65 536 bytes (con fallback si la configuración parcial trae 0); se añaden `Content-Security-Policy`, `Referrer-Policy` y `Permissions-Policy`. HSTS sigue condicionado a TLS de origen.
 - **Pruebas reales:** `go build ./...`, `go vet ./...` y `go test ./... -count=1 -timeout 900s` PASS; pruebas nuevas de versión/hex/ceros/mayúsculas/flags/longitudes/controles y middleware. `go test -race` local `NOT_RUN` por ausencia de gcc; autoridad CI Linux.
 - **D-100-01/02 sin cambios:** el `middleware.RateLimiter` heredado sigue sin cablearse; los límites vivos son los distribuidos por ruta (D-429). No se declara rate limiting heredado como control productivo.
+- **Gitleaks:** el job escanea todas las refs y la rama pendiente `fix/h09-plan-guard` (PR #177) aporta 2 falsos positivos del fixture sintético; se replicó en `.gitleaks.toml` su excepción acotada (regla, ruta y valor exactos), sin allowlist global.
 - **Estados:** `D110_01_CODE_FIXED=YES`; `AWS_NOT_RUN`; `DEPLOY_NOT_RUN`; merge pendiente de `APRUEBO_MERGE_PR_<N>_SHA_<SHA40>`.
 

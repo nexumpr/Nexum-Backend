@@ -72,7 +72,18 @@ borde sigue pendiente de apply (H09-90 §3); este cambio no la sustituye.
 No se modificó `opencode.json`; se conserva la configuración local y el permiso
 `question` del agente orquestador.
 
-## 5. Límites y pendientes
+## 5. Prerrequisito de CI: falso positivo de la rama `fix/h09-plan-guard`
+
+El job de secretos escanea el historial de todas las refs. La rama pendiente
+`fix/h09-plan-guard` (PR #177) contiene un var-file sintético de prueba con
+`redis_password_aplicacion` relleno secuencial; sin su excepción, cualquier PR
+desde `main` hereda **2 hallazgos** `generic-api-key` aunque no toque ese archivo.
+Se replicó en `.gitleaks.toml` la misma excepción ya revisada en #177: dentro de
+la regla, con `condition = "AND"`, ruta exacta y valor exacto. No es una allowlist
+global. Cuando #177 se fusione, este bloque puede deduplicarse sin cambiar su
+alcance.
+
+## 6. Límites y pendientes
 
 - D-100-01/D-100-02: el `middleware.RateLimiter` heredado sigue **sin cablearse**
   en la cadena del servidor; los límites vivos son los distribuidos por ruta
