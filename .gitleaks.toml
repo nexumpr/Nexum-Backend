@@ -269,3 +269,20 @@ condition = "AND"
 paths = ['''^\.github/workflows/dast\.yml$''']
 regexTarget = "line"
 regexes = ['''^\s*(?:ZAP_SHA256|OPENAPI_ADDON_SHA256|AUTOMATION_ADDON_SHA256|COMMONLIB_ADDON_SHA256|NETWORK_ADDON_SHA256):\s*'[0-9a-f]{64}'\s*$''']
+# H09-90 (2026-11-30): fixture sintetico del guardia de planificacion.
+# `herramientas/tests/test_verificar_plan_h09.py` necesita un var-file de prueba con
+# `redis_password_aplicacion` para demostrar que el preflight exige la base completa.
+# El valor es relleno secuencial (`0123456789abcdefghijklmnopqrstuv`): no autentica,
+# no procede de ningun servicio y no da acceso a nada.
+#
+# La excepcion se declara DENTRO de la regla `generic-api-key` (no global), con
+# `condition = "AND"`, ruta exacta y linea con el valor exacto. Un valor distinto en el
+# mismo archivo, el mismo valor en otro archivo, u otra regla siguen generando hallazgo.
+# Se verifico con gitleaks 8.30.1 sobre el historial completo (`detect --source .`),
+# incluido el commit d75af365 donde el literal quedo registrado.
+[[rules.allowlists]]
+description = "Fixture sintetico del guardia de planificacion H09 (ruta y valor exactos)"
+condition = "AND"
+paths = ['''^herramientas/tests/test_verificar_plan_h09\.py$''']
+regexTarget = "line"
+regexes = ['''redis_password_aplicacion = "0123456789abcdefghijklmnopqrstuv"''']
