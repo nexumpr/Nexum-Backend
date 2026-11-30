@@ -90,6 +90,23 @@ variable "modo_rate_limit" {
   }
 }
 
+variable "waf_rate_limit_bloquea" {
+  description = <<-EOT
+    Interruptor booleano y reversible de la ÚNICA regla `rate-limit-ip`.
+    `false` (por defecto) conserva el modo heredado (`modo_rate_limit` o
+    `modo`, hoy count); `true` emite `action { block {} }` y prevalece sobre
+    `modo_rate_limit`.
+
+    Motivo de un booleano aparte: el pase a Block de esta regla queda como un
+    cambio de una variable y su rollback es ponerla en `false`, sin editar el
+    módulo ni el WebACL. Evidencia previa (2026-11-30): 325 peticiones en 14 d,
+    0 `CountedRequests`, muestras de una sola IP Android/okhttp (MX), sin
+    logging WAF. No afecta a `common` ni `bad-inputs`.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "modo_common" {
   description = <<-EOT
     Modo de `AWSManagedRulesCommonRuleSet`. `null` (por defecto) hereda `var.modo`.

@@ -239,6 +239,7 @@ module "waf" {
   region_global          = "us-east-1"
   modo                   = var.waf_modo
   modo_rate_limit        = var.waf_modo_rate_limit
+  waf_rate_limit_bloquea = var.waf_rate_limit_bloquea
   modo_common            = var.waf_modo_common
   modo_bad_inputs        = var.waf_modo_bad_inputs
   rate_limit             = var.waf_rate_limit
