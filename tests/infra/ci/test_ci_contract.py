@@ -569,10 +569,21 @@ class EscaneoIaCReal(unittest.TestCase):
         # declarado en `modules/waf` y la distribución lo referencia por
         # `web_acl_id`. Quedan AWS-0054 (ALB HTTP interno, D2) y AWS-0132 (SSE-S3).
         self.assertEqual(set(ids), {"AWS-0054", "AWS-0132"}, ids)
-        self.assertEqual(len(ids), 4, ids)
-        self.assertEqual(len(re.findall(r"(?m)^\s*statement:", self.ignore)), 4)
+        self.assertEqual(len(ids), 5, ids)
+        self.assertEqual(len(re.findall(r"(?m)^\s*statement:", self.ignore)), 5)
         self.assertIn('"modules/secretos/main.tf"', self.ignore)
         self.assertIn('"modules/artefactos/main.tf"', self.ignore)
+        # H09F: el log group de WAF (opt-in, default false) usa cifrado por
+        # defecto de CloudWatch Logs. La excepcion debe seguir siendo acotada a
+        # esa ruta y declarar que el logging esta deshabilitado por defecto.
+        self.assertIn('"modules/waf/main.tf"', self.ignore)
+        self.assertIn("habilitar_logging_waf = false", self.ignore)
+        # Ninguna excepcion puede ser global: sin comodin de ruta ni de id.
+        self.assertNotIn('"*"', self.ignore)
+        self.assertNotIn("id: *", self.ignore)
+        # Toda entrada debe declarar ruta y justificacion.
+        rutas = re.findall(r'(?m)^\s*-\s+"([^"]+)"\s*$', self.ignore)
+        self.assertEqual(len(rutas), len(ids), rutas)
         self.assertIn("APRUEBO_RFC004_OPCION_B", self.ignore)
         self.assertNotIn('"*"', self.ignore)
         self.assertNotIn("id: *", self.ignore)
