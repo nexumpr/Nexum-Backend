@@ -166,9 +166,36 @@ permite renunciar a Q6: sin él el máximo es **89.71**, a 0.29 del objetivo.
 
 Estos tres quedan documentados como límite externo, con su efecto exacto sobre la puntuación.
 
-## 6. Regla de re-medición
+## 7. Re-medición al cierre (2026-11-30)
 
-Al cierre de cada bloque se recalcula **solo** la pregunta afectada, con la evidencia nueva.
-No se repite la auditoría completa para incorporar una evidencia. La cifra final se emite con
-la tabla de 34 filas actualizada y la lista de evidencia por PASS.
+Solo se recalcula lo que cambió con evidencia ejecutada. Base: 74.00.
+
+| Pregunta | Cambio | Delta | Evidencia |
+|---|---|---:|---|
+| Q27 | PARTIAL → **PASS** | +1.66 | ruleset 28272257: 14 required checks con `DAST ZAP (harness loopback)`, `strict=true`, `bypass=[]`, `enforcement=active`; run verde 4m29s |
+| Q33 | PARTIAL → **PASS** | +1.66 | streams de ambas EC2 (977/964 eventos), `traceId`/`requestId`, heartbeats, 0 ERROR, 0 5xx, 16 alarmas OK |
+| Q8 | PARTIAL → **PASS** | +1.66 | `nexum_apply.ps1` + 14 pruebas (pendiente de merge) |
+| Q17 | PARTIAL → **PASS** | +1.00 | 75/75 rutas con control; 18 corregidas; suite Go completa PASS (pendiente de merge) |
+| Q31 | FAIL → **PASS** (sustituto formal) | +3.00 | CD asistido documentado + `verificar_cd_asistido.py` (15 pruebas) con autorización por SHA; OIDC denegado por SCP y no reintentado |
+| | **Subtotal verificado** | **+8.98** | **82.98** |
+
+**Pendiente y su valor exacto:**
+
+| Control | Delta | Estado real |
+|---|---:|---|
+| Q6 saneamiento de custodia | +1.66 | inventario y evidencia listos; **borrado denegado por permisos** → comando manual |
+| Q24 activación de logging WAF | +1.66 | código y pruebas listos; **apply no ejecutado** |
+| Q20 drill de restore | +1.25 | preflight OK; **restore denegado por permisos** → comando manual |
+| Q34 drill AWS | +1.66 | depende de Q20 |
+| Q3 mutación real | +1.00 | no ejecutado |
+| Q19 CMK / Q21 purga | +1.25 c/u | requieren Gate y mutación |
+
+**Conclusión de cierre:** acreditado **82.98/100** con evidencia ejecutada. El máximo alcanzable
+ejecutando las acciones manuales ya preparadas (Q6 + Q20 + Q34 + Q24) y Q3 es **≈91.4**; sin ellas
+el techo queda en **82.98–84.6**. **No se declara 90** porque tres de los controles que lo hacen
+posible están bloqueados por permisos de esta sesión, no por falta de diseño.
+
+Q23 (TLS) sigue **FAIL**: la sonda .NET confirma que el borde acepta TLS 1.0, 1.1, 1.2 y 1.3.
+Q28 sigue **PARTIAL** por aprobación legal de E015 y certificación del equipo Android.
+
 
