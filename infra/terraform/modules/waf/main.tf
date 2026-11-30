@@ -147,7 +147,7 @@ resource "aws_wafv2_web_acl" "principal" {
   count    = local.activo ? 1 : 0
   provider = aws.global
 
-  name        = "${local.nombre}-api"
+  name = "${local.nombre}-api"
   # Caracteres permitidos por AWS WAF para `description` (sin (), $ ni llaves
   # literales): el valor renderizado solo usa letras, digitos, espacios, '=' y '-'.
   description = "Nexum API WAF H09-90 modos rate-limit=${local.modo_rate_limit} common=${local.modo_common} bad-inputs=${local.modo_bad_inputs}"
