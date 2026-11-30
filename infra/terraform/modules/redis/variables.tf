@@ -151,6 +151,35 @@ variable "password_aplicacion" {
   }
 }
 
+variable "passwords_aplicacion" {
+  description = <<-EOT
+    Contraseñas simultáneas del usuario RBAC `nexum-app` para rotación en dos
+    fases (H09). ElastiCache admite como máximo 2 contraseñas activas por
+    usuario: la fase A publica `[antigua, nueva]` y la fase D (fuera de este
+    contrato) retira la antigua. Si la lista está vacía se usa
+    `password_aplicacion` (retrocompatibilidad con I-050). **Sensible**: el
+    valor llega desde la custodia fuera del repositorio y nunca se versiona.
+  EOT
+  type        = list(string)
+  sensitive   = true
+  default     = []
+
+  validation {
+    condition     = length(var.passwords_aplicacion) <= 2
+    error_message = "ElastiCache admite como máximo 2 contraseñas simultáneas por usuario (rotación en dos fases)."
+  }
+
+  validation {
+    condition     = length(distinct(var.passwords_aplicacion)) == length(var.passwords_aplicacion)
+    error_message = "La lista de contraseñas RBAC no puede contener duplicados."
+  }
+
+  validation {
+    condition     = alltrue([for p in var.passwords_aplicacion : length(p) >= 16])
+    error_message = "Cada contraseña RBAC debe tener al menos 16 caracteres; no se admite ningún elemento vacío."
+  }
+}
+
 variable "etiquetas" {
   description = "Etiquetas adicionales"
   type        = map(string)
