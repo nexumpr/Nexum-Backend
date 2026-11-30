@@ -332,6 +332,13 @@ resource "aws_wafv2_web_acl_logging_configuration" "global" {
       }
     }
   }
+
+  # aws 5.100.0 no permite redactar argumentos de query por nombre. Se redacta
+  # la query COMPLETA para no depender de que el cliente nunca envie secretos
+  # por query string (defensa en profundidad; el contrato ya los prohibe).
+  redacted_fields {
+    query_string {}
+  }
 }
 
 resource "aws_wafv2_web_acl_logging_configuration" "regional" {
@@ -347,5 +354,12 @@ resource "aws_wafv2_web_acl_logging_configuration" "regional" {
         name = redacted_fields.value
       }
     }
+  }
+
+  # aws 5.100.0 no permite redactar argumentos de query por nombre. Se redacta
+  # la query COMPLETA para no depender de que el cliente nunca envie secretos
+  # por query string (defensa en profundidad; el contrato ya los prohibe).
+  redacted_fields {
+    query_string {}
   }
 }

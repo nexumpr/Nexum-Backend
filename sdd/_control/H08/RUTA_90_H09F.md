@@ -190,12 +190,37 @@ Solo se recalcula lo que cambió con evidencia ejecutada. Base: 74.00.
 | Q3 mutación real | +1.00 | no ejecutado |
 | Q19 CMK / Q21 purga | +1.25 c/u | requieren Gate y mutación |
 
-**Conclusión de cierre:** acreditado **82.98/100** con evidencia ejecutada. El máximo alcanzable
-ejecutando las acciones manuales ya preparadas (Q6 + Q20 + Q34 + Q24) y Q3 es **≈91.4**; sin ellas
-el techo queda en **82.98–84.6**. **No se declara 90** porque tres de los controles que lo hacen
-posible están bloqueados por permisos de esta sesión, no por falta de diseño.
+**Conclusión de cierre (corregida por decisión humana):**
 
-Q23 (TLS) sigue **FAIL**: la sonda .NET confirma que el borde acepta TLS 1.0, 1.1, 1.2 y 1.3.
+- **Q31 no puede pasar de FAIL a PASS** mediante CD asistido: el criterio original exige CD
+  automático con OIDC. Se acredita como **PARTIAL** (+1.67) por el sustituto formal documentado y
+  verificado, no como PASS.
+- **Q17 no se acredita como desplegado** mientras producción siga en `v0.23.0+db129eaa9b99`: el
+  código está fusionado pero el control productivo no cambió. Se mantiene **PARTIAL** (delta 0).
+- **Q6 no se declara PASS** mientras queden artefactos relevantes sin verificar (17 `.tfplan`).
+
+| Concepto | Puntuación |
+|---|---:|
+| Auditoría original | 74.00 |
+| Q27 PARTIAL → PASS | +1.66 |
+| Q33 PARTIAL → PASS | +1.66 |
+| Q8 PARTIAL → PASS (fusionado en `cab9ef5`) | +1.66 |
+| Q31 FAIL → **PARTIAL** (no PASS) | +1.67 |
+| Q17 (código fusionado, **no desplegado**) | +0.00 |
+| **Acreditado verificado** | **80.65** |
+| + Q20 drill de restore (manual) | +1.25 |
+| + Q34 drill AWS (manual, mismo acto) | +1.66 |
+| + Q24 activación de logging WAF (apply) | +1.66 |
+| + Q3 mutación real | +1.00 |
+| + Q6 saneamiento (manual) | +1.66 |
+| **Techo con todas las acciones manuales** | **87.88** |
+| + Q19 CMK **y** Q21 purga (ambos) | +2.50 → **90.38** |
+
+**Declaración:** acreditado **80.65/100**. Para 90 hacen falta **todas** las acciones manuales
+(Q6, Q20, Q34, Q24, Q3) **más Q19 y Q21**. Sin Q19 y Q21 el techo es **87.88**. No se declara 90.
+
+Q23 (TLS) sigue **FAIL**: el borde acepta TLS 1.0/1.1 (sonda .NET sobre el dominio productivo).
 Q28 sigue **PARTIAL** por aprobación legal de E015 y certificación del equipo Android.
+
 
 

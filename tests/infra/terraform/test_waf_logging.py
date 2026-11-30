@@ -151,19 +151,19 @@ class WafLoggingOptIn(unittest.TestCase):
             self.assertIn("single_header {", redacted)
 
     # 4 ------------------------------------------------------------------
-    def test_query_strings_no_son_redactables_por_nombre(self) -> None:
-        """aws 5.100.0 no expone `single_query_argument`: se declara el limite.
+    def test_redaccion_de_query_strings_por_nombre(self) -> None:
+        """aws 5.100.0 no expone `single_query_argument`: se redacta la query completa.
 
-        Redactar la query completa ocultaria diagnostico no sensible, asi que no
-        se usa `query_string {}`. La proteccion real es no transportar secretos
-        en la query, que el contrato ya prohibe.
+        Redactar la query entera es la unica forma de no depender de que el
+        cliente jamas envie un secreto por query string.
         """
-        self.assertIn("single_query_argument", self.main)  # limite documentado
         for nombre in ("global", "regional"):
             config = self.recursos[("aws_wafv2_web_acl_logging_configuration", nombre)]
-            redacted = bloque(config, 'dynamic "redacted_fields"')
-            self.assertNotIn("single_query_argument", redacted)
-            self.assertNotIn("query_string {", redacted)
+            self.assertIn("query_string {}", config)
+            self.assertNotIn("single_query_argument", config)
+            # No se redacta la ruta ni el metodo: diagnostico no sensible.
+            self.assertNotIn("uri_path {}", config)
+            self.assertNotIn("method {}", config)
 
     # 5 ------------------------------------------------------------------
     def test_destino_cloudwatch_y_provider_global(self) -> None:
