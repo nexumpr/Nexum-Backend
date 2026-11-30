@@ -23,12 +23,33 @@ output "motor" {
 }
 
 output "topologia" {
-  description = "Topología real: 1 nodo, sin réplica ni failover (no es alta disponibilidad)"
+  description = "Topología configurada: 1 nodo por defecto; con habilitar_ha, primario + réplica con failover y Multi-AZ (no es evidencia AWS)"
   value = {
     nodos               = aws_elasticache_replication_group.redis.num_cache_clusters
     failover            = aws_elasticache_replication_group.redis.automatic_failover_enabled
     multi_az            = aws_elasticache_replication_group.redis.multi_az_enabled
-    alta_disponibilidad = false
+    alta_disponibilidad = var.habilitar_ha
+    endpoint_estable    = true
+    verificado_en_aws   = false
+  }
+}
+
+output "ha" {
+  description = "Ruta opt-in de alta disponibilidad: estado y proyección de coste (precios del catálogo I-000; coste real NOT_VERIFIED)"
+  value = {
+    habilitada                       = var.habilitar_ha
+    aplicar_inmediatamente           = var.aplicar_inmediatamente
+    horas_proyeccion                 = var.horas_proyeccion_ha
+    coste_nodo_extra_usd             = local.coste_nodo_ha_usd
+    coste_interaz_usd                = local.coste_interaz_ha_usd
+    coste_incremental_proyectado_usd = local.coste_incremental_ha_usd
+    creditos_disponibles_declarados  = var.creditos_disponibles_usd
+    reserva_creditos_usd             = var.reserva_creditos_usd
+    precio_nodo_hora_usd             = var.precio_nodo_hora_usd
+    gb_interaz_proyectados           = var.gb_interaz_proyectados
+    precio_interaz_gb_usd            = var.precio_interaz_gb_usd
+    coste_real_facturado             = "NOT_VERIFIED"
+    verificado_en_aws                = false
   }
 }
 

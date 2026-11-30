@@ -39,6 +39,15 @@ variable "subnet_ids" {
     condition     = length(distinct(values(var.subnet_ids))) == 2
     error_message = "Las 2 subredes deben ser distintas."
   }
+
+  # H09: las claves son nombres de AZ, no etiquetas libres. Sin esta validación,
+  # `{ "a" = subnet1, "b" = subnet2 }` cumpliría «2 subredes» sin garantizar dos
+  # zonas reales, que es justo lo que la HA necesita para sobrevivir a la caída
+  # de una AZ.
+  validation {
+    condition     = alltrue([for az in keys(var.subnet_ids) : can(regex("^[a-z]{2}-[a-z]+-[0-9][a-z]$", az))])
+    error_message = "Las claves de subnet_ids deben ser nombres de AZ (p. ej. us-east-2a, us-east-2b)."
+  }
 }
 
 variable "sg_redis_id" {
@@ -95,13 +104,18 @@ variable "tipo_nodo" {
 }
 
 variable "num_nodos" {
-  description = "Número de nodos de caché; 1 en el presupuesto I-000"
+  description = <<-EOT
+    Número de nodos de caché (primario incluido). `1` es la topología I-050
+    desplegada y el valor por defecto. `2` (primario + réplica) sólo se admite
+    con `habilitar_ha = true` y exige `habilitar_failover = true`; una
+    precondition bloquea cualquier combinación intermedia.
+  EOT
   type        = number
   default     = 1
 
   validation {
-    condition     = var.num_nodos == 1
-    error_message = "Añadir réplicas cambia el presupuesto (17.2800 USD/45 d por nodo) y exige Gate."
+    condition     = var.num_nodos == 1 || var.num_nodos == 2
+    error_message = "Sólo se admiten 1 nodo (I-050) o 2 nodos con habilitar_ha; más réplicas exigen recotización y Gate propios."
   }
 }
 
@@ -109,6 +123,139 @@ variable "habilitar_failover" {
   description = "Failover automático; sólo válido con más de un nodo (una caché no es HA)"
   type        = bool
   default     = false
+}
+
+# --- H09: ruta opt-in de alta disponibilidad ---------------------------------
+#
+# El recurso administrado es `aws_elasticache_replication_group`, por lo que la
+# HA se obtiene modificando atributos in-place (num_cache_clusters, failover y
+# Multi-AZ) y **no** recreando el grupo ni cambiando el endpoint primario. La
+# ruta está apagada por defecto: con `habilitar_ha = false` las expresiones del
+# recurso son idénticas a I-050 y el plan no cambia.
+#
+# Ver `sdd/_control/H08/REDIS_HA_H09.md` para el diseño, el coste y el runbook.
+
+variable "habilitar_ha" {
+  description = <<-EOT
+    Autoriza la topología de alta disponibilidad (primario + réplica en otra AZ,
+    failover automático y Multi-AZ). Con `true` se exigen además
+    `num_nodos = 2`, `habilitar_failover = true`, `aplicar_inmediatamente = true`,
+    una frase de Gate en `autorizacion_ha` y presupuesto declarado y suficiente.
+    Con `false` (default) el plan es idéntico a I-050: cero cambios.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "autorizacion_ha" {
+  description = <<-EOT
+    Frase del Gate humano que autoriza el cambio de topología. Obligatoria
+    cuando `habilitar_ha = true`; el patrón impide valores de relleno. No es un
+    secreto: es el identificador de la aprobación.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition = (
+      var.autorizacion_ha == "" ||
+      can(regex("^APRUEBO_HA_REDIS_[A-Za-z0-9_.:-]{8,}$", var.autorizacion_ha))
+    )
+    error_message = "autorizacion_ha debe ser una frase de Gate con formato APRUEBO_HA_REDIS_<alcance> (o vacía si habilitar_ha = false)."
+  }
+}
+
+variable "aplicar_inmediatamente" {
+  description = <<-EOT
+    `apply_immediately` de ElastiCache. Se mantiene en `false` en I-050 para no
+    alterar la topología fuera de ventana. La HA exige `true`: sin aplicación
+    inmediata, el failover quedaría programado para la ventana de mantenimiento
+    y no sería verificable en el mismo apply.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "horas_proyeccion_ha" {
+  description = <<-EOT
+    Horas del periodo que debe cubrir el incremento de coste (p. ej. 432 h =
+    18 días del 2026-11-30 al 2026-12-18). Obligatoria y > 0 para habilitar la
+    HA; la precondition de presupuesto falla cerrado si falta.
+  EOT
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.horas_proyeccion_ha == null || var.horas_proyeccion_ha > 0
+    error_message = "horas_proyeccion_ha debe ser positiva (null sólo se admite con habilitar_ha = false)."
+  }
+}
+
+variable "creditos_disponibles_usd" {
+  description = <<-EOT
+    Créditos verificados disponibles en la cuenta (lectura read-only del Gate).
+    Obligatorio para habilitar la HA; no se acepta un valor inventado ni
+    asumido de I-000.
+  EOT
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.creditos_disponibles_usd == null || var.creditos_disponibles_usd >= 0
+    error_message = "creditos_disponibles_usd no puede ser negativo."
+  }
+}
+
+variable "reserva_creditos_usd" {
+  description = "Créditos que deben seguir disponibles después del incremento (política FinOps de reserva)"
+  type        = number
+  default     = 25
+
+  validation {
+    condition     = var.reserva_creditos_usd >= 0
+    error_message = "La reserva no puede ser negativa."
+  }
+}
+
+# Precios documentados en `infra/finops/precios_us-east-2.json` (VERIFIED_AWS,
+# 2026-11-06). Se declaran como variables para que un cambio de tarifa exija un
+# cambio visible y revisable, no un número escondido en un comentario.
+
+variable "precio_nodo_hora_usd" {
+  description = "USD por nodo-hora de cache.t4g.micro Redis OSS (ELASTICACHE_REDIS_T4G_MICRO_HORA)"
+  type        = number
+  default     = 0.016
+
+  validation {
+    condition     = var.precio_nodo_hora_usd > 0
+    error_message = "El precio por nodo-hora debe ser positivo."
+  }
+}
+
+variable "gb_interaz_proyectados" {
+  description = <<-EOT
+    GB de transferencia inter-AZ proyectados para el periodo (replicación
+    primario -> réplica y lecturas). I-000 modeló 10 GB; es un valor
+    **modelado**, no medido, y se declara como tal.
+  EOT
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.gb_interaz_proyectados >= 0
+    error_message = "Los GB inter-AZ proyectados no pueden ser negativos."
+  }
+}
+
+variable "precio_interaz_gb_usd" {
+  description = "USD por GB de transferencia regional (ELASTICACHE_INTERAZ_GB)"
+  type        = number
+  default     = 0.01
+
+  validation {
+    condition     = var.precio_interaz_gb_usd >= 0
+    error_message = "El precio por GB inter-AZ no puede ser negativo."
+  }
 }
 
 variable "puerto" {

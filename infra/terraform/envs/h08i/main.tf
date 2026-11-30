@@ -518,6 +518,18 @@ module "redis" {
 
   password_aplicacion  = var.redis_password_aplicacion
   passwords_aplicacion = var.redis_passwords_aplicacion
+
+  # H09: ruta opt-in de HA. Los defaults reproducen I-050 (1 nodo), de modo que
+  # el plan por defecto no cambia; ver `sdd/_control/H08/REDIS_HA_H09.md`.
+  habilitar_ha             = var.redis_habilitar_ha
+  autorizacion_ha          = var.redis_autorizacion_ha
+  aplicar_inmediatamente   = var.redis_aplicar_inmediatamente
+  horas_proyeccion_ha      = var.redis_horas_proyeccion_ha
+  creditos_disponibles_usd = var.redis_creditos_disponibles_usd
+  reserva_creditos_usd     = var.redis_reserva_creditos_usd
+  precio_nodo_hora_usd     = var.redis_precio_nodo_hora_usd
+  gb_interaz_proyectados   = var.redis_gb_interaz_proyectados
+  precio_interaz_gb_usd    = var.redis_precio_interaz_gb_usd
 }
 
 output "redis" {
@@ -528,6 +540,7 @@ output "redis" {
     puerto               = module.redis.puerto
     motor                = module.redis.motor
     topologia            = module.redis.topologia
+    ha                   = module.redis.ha
     seguridad            = module.redis.seguridad
     cache                = module.redis.cache
     red                  = module.redis.red
