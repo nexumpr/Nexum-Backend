@@ -2605,3 +2605,80 @@ Rama de integracion `chore/h08e-oleada2-integracion`; Gate `GATE_H08E_OLEADA_2` 
 - **Gitleaks:** el job escanea todas las refs y la rama pendiente `fix/h09-plan-guard` (PR #177) aporta 2 falsos positivos del fixture sintético; se replicó en `.gitleaks.toml` su excepción acotada (regla, ruta y valor exactos), sin allowlist global.
 - **Estados:** `D110_01_CODE_FIXED=YES`; `AWS_NOT_RUN`; `DEPLOY_NOT_RUN`; merge pendiente de `APRUEBO_MERGE_PR_<N>_SHA_<SHA40>`.
 
+### H09-90+ — cierre KMS/SNS, tag/Release y guardia de planificacion (2026-11-30)
+
+**PR #176 MERGED.** HEAD autorizado `641804d331c1d097a835bb481b9f3e3dd90237ab`; merge y `main`
+**`7724ca92fab87dad5889d63c64582235815a5d6b`**. CI de main: Go Backend CI `46332043416` SUCCESS y
+SDD `46332043404` SUCCESS. Integra `kms:Decrypt` para CloudWatch, overrides WAF por regla y umbral de
+cobertura 90%.
+
+**Apply KMS/SNS (P0).** Plan `h09-kms-sns.tfplan`, 277 537 B, SHA-256
+**`8A1239C7041AF3F8C8C42993281311F90F60EF4201F1362B79E9B1B3C65EC5A5`**, verificado antes de ejecutar.
+Resultado real **0 added, 3 changed, 0 destroyed**; 133 `no-op`, 0 reemplazos, 0 drift.
+- `aws_kms_key.alertas`: `kms:GenerateDataKey*` -> `kms:GenerateDataKey*, kms:Decrypt`. Condiciones
+  (`aws:SourceArn` `alarm:*`, `aws:SourceAccount`) y SIDs identicos; administracion `kms:*` y permiso de
+  `sns.amazonaws.com` intactos.
+- `aws_wafv2_web_acl.principal`: in-place, **sin replace**; solo cambio `description`. `default_action`
+  Allow identico; `rate-limit-ip` Count `limit=2000 window=300`; `common` Count; `bad-inputs` Count.
+- `terraform_data.validacion_waf`: local, solo anade `modo_efectivo` a su hash.
+
+Intactos: LT28, ASG 2/2/2, AMI, release `v0.22.1`, DynamoDB, Redis, SES, CloudFront, ALB, secretos v3.
+
+**Defecto evitado.** Un primer plan generado solo con `release-v0221c.tfvars` proponia **destruir la CMK y
+los modulos completos** (`desplegar_aplicacion` es `false` por default). Se rechazo sin aplicar; el plan
+correcto usa el patron de dos `-var-file` (`fase-base` + `release-*`).
+
+**Reprueba SNS end-to-end (sin `set-alarm-state`).** `INSUFFICIENT_DATA` -> `OK` a `01:12:33Z`
+(datapoint 0.1 < 0.5) y `OK` -> `ALARM` a `01:13:33Z` (datapoint 1.0 > 0.5). `describe-alarm-history`:
+**`Successfully executed action arn:aws:sns:...`**, `actionState=Succeeded`, `error=null`. Contraste del
+`2026-11-29T23:50:33Z`: `Failed to execute action` con `"CloudWatch Alarms does not have authorization to
+access the SNS topic encryption key."` — causa raiz eliminada y demostrada con antes/despues en el mismo
+historial. **Recepcion en Gmail confirmada por el responsable** (`CONFIRMO_RECEPCION_CORREO_SNS_H09`,
+asunto `ALARM: "nexum-h09-probe-sns" in US East (Ohio)`). 16/16 alarmas productivas en `OK`; E072/E073
+HTTP 200.
+
+**Tag y GitHub Release.** Tag anotado `v0.22.1+eb77efa67bcf` -> objeto
+`745dc0daef038049279f82d4de254ed1066b7455` -> commit runtime
+**`eb77efa67bcfacc6d848d17e313e8d1995628fdd`** (no el main nuevo). 4 assets: binario **23 548 183 B**
+SHA-256 `8D700515F3B05A9F520EF8B29B19131B66132DD8122E28371917D790EB678F3D` (identico al artefacto CI del
+run `46312657325` y al `BINARIO_SHA` del `user_data` de LT28), `binario.sha256`, unidad efectiva **1 697 B**
+SHA-256 `16E0DBAA830BC16F5F3E05C6A3A4DB168EC7EE0F86EB356CB5DDB40448A56E94` (identica a
+`infra/systemd/nexum-backend.service`) y `sbom.spdx.json`. El LT referencia dos unidades (1 357 B historica
+y 1 697 B efectiva); la arrancada es la de `releases/units/` y el bootstrap falla cerrado si el digest no
+coincide.
+
+**Incidente de credencial Redis — contencion.** Se imprimio por error `redis_password_aplicacion` al leer
+`fase-base.tfvars`. Contencion: Git (arbol, historial completo y staging) **sin coincidencias**; custodia con
+herencia bloqueada y solo `leoba`/`SYSTEM`/`Administradores`; residuos `nexum-bundle-h09.kms.json` y
+`override-operador.tfvars` **ausentes**. Exposicion local confirmada en `fase-base.tfvars` y en **cinco JSON
+derivados de planes** (Terraform serializa el valor en claro): `plan-v0220.json`, `h09-alarm-fix-plan.json`,
+`h09-v0221-plan.json`, `h09-v0221b-plan.json` y `h09-kms-sns-plan.json`. La eliminacion requiere excepcion
+minima (`Remove-Item` denegado). **La rotacion real esta pendiente de sus Gates**; el incidente no se declara
+cerrado.
+
+**Guardia de planificacion (PR #177).** `herramientas/verificar_plan_h09.py` con fallo cerrado: exige
+`format_version`/`terraform_version`/`resource_changes`, rechaza `delete` en cualquier posicion de `actions`,
+`replace_paths`, acciones desconocidas, `after_unknown` sobre atributos criticos y toda mutacion no autorizada
+por direccion (`--permitir-recurso`). WAF se compara estructuralmente (`default_action`, `override_action`
+Count->None, accion, `rate_based_statement`, prioridades, `rule_action_override`, reglas eliminadas/nuevas).
+Contexto efectivo: exige dos var-files, rechaza un tercero, `TF_VAR_*` en entorno y `*.auto.tfvars`, y valida
+`backend.tf` (bucket/key/region). Liga el JSON al binario con `--sha-autorizado` + `--tfplan`. **58 pruebas**.
+Contra el plan real aplicado devuelve `PLAN_ACEPTADO recursos=136 (no-op=133, update=3)`; contra el plan
+destructivo, `DELETE_NO_AUTORIZADO` en los cinco recursos.
+**Gitleaks:** el hallazgo `generic-api-key` estaba en el commit `d75af365` (historial), no en el arbol. Se
+restauro el fixture transparente y se anadio una excepcion **dentro de la regla**, con `condition = "AND"`,
+ruta exacta y valor exacto. Demostrado estrecho: valor distinto en el mismo archivo -> detectado; mismo valor
+en otro archivo -> detectado. `gitleaks 8.30.1 detect --source .` -> `no leaks found` (611 commits).
+
+**FinOps (2026-11-30T02:19Z).** Plan `FREE`/`ACTIVE`, creditos **113.553507 USD**, expiracion `2027-05-04`.
+Consumo implicado entre snapshots: `8.070245 USD / 2.368 d = 3.408 USD/dia`. Proyeccion a 18-dic: gasto
+aproximado 61.34 USD, saldo aproximado **52.21 USD**; la reserva de 25 USD cabe. No existe presupuesto H09 de
+10 USD (solo `nexum-h08i-presupuesto` de 1 USD mensual, `IncludeCredit=true`, que mide caja neta y no sirve
+como alerta de agotamiento de creditos). Cost Explorer no consultado.
+
+**WAF — decision con evidencia.** Se mantiene **Count**. Datos: WebACL asociada ~5 h, 325 peticiones de 5 649
+en 14 dias (5,8 %), **0 `CountedRequests`** en 14 d y 24 h, **sin logging WAF** (`WAFNonexistentItemException`,
+ningun log group `aws-waf-logs-*`), 10 muestras de **una sola IP** (Android/okhttp, MX). Pasar
+`rate-limit-ip` a Block no protegeria nada hoy y asumiria el radio de dano CGNAT. Limitacion registrada; la
+proteccion DDoS gestionada (`ACTIVE_UNDER_DDOS`) sigue activa.
+
