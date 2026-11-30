@@ -107,7 +107,10 @@ class Seguridad(unittest.TestCase):
         fragmento = self.vars.split('variable "password_aplicacion"')[1].split("}")[0]
         self.assertIn("sensitive   = true", fragmento)
         self.assertIn('default     = ""', fragmento)
-        self.assertIn("length(var.password_aplicacion) >= 16", self.main)
+        # H09: la longitud mínima se valida sobre la lista efectiva, que cubre
+        # tanto `passwords_aplicacion` como la contraseña individual de I-050.
+        self.assertIn("length(local.passwords_efectivas) >= 1", self.main)
+        self.assertIn("alltrue([for p in local.passwords_efectivas : length(p) >= 16])", self.main)
         self.assertNotRegex(self.vars, r"password_aplicacion\s*=\s*\"[^\"]{16,}\"")
 
     def test_red_privada_sin_sg_propio(self) -> None:
@@ -197,8 +200,8 @@ class UsuarioDefaultDeshabilitado(unittest.TestCase):
         )
 
     def test_sin_passwords_embebidas(self) -> None:
-        self.assertEqual(self.main.count("passwords = ["), 1)
-        self.assertIn("passwords = [var.password_aplicacion]", self.main)
+        self.assertEqual(self.main.count("passwords ="), 1)
+        self.assertIn("passwords = local.passwords_efectivas", self.main)
         for archivo in (MODULO / "main.tf", MODULO / "variables.tf"):
             texto = _leer(archivo)
             self.assertNotRegex(texto, r'passwords\s*=\s*\[\s*"[^"]{16,}"')

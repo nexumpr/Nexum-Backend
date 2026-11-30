@@ -493,6 +493,34 @@ variable "redis_password_aplicacion" {
   default     = ""
 }
 
+variable "redis_passwords_aplicacion" {
+  description = <<-EOT
+    Contraseñas simultáneas del usuario RBAC `nexum-app` para rotación en dos
+    fases (H09; máximo 2, límite de ElastiCache). Fase A: `[antigua, nueva]`;
+    la retirada de la antigua es la fase D y no forma parte de este contrato.
+    Sensible: se inyecta desde la custodia fuera del repositorio. Si está vacía
+    se usa `redis_password_aplicacion` (retrocompatibilidad con I-050).
+  EOT
+  type        = list(string)
+  sensitive   = true
+  default     = []
+
+  validation {
+    condition     = length(var.redis_passwords_aplicacion) <= 2
+    error_message = "ElastiCache admite como máximo 2 contraseñas simultáneas por usuario."
+  }
+
+  validation {
+    condition     = length(distinct(var.redis_passwords_aplicacion)) == length(var.redis_passwords_aplicacion)
+    error_message = "La lista de contraseñas de Redis no puede contener duplicados."
+  }
+
+  validation {
+    condition     = alltrue([for p in var.redis_passwords_aplicacion : length(p) >= 16])
+    error_message = "Cada contraseña RBAC de Redis exige al menos 16 caracteres; no se admite ningún elemento vacío."
+  }
+}
+
 # --- I-060: IAM / OIDC ------------------------------------------------------
 
 # La lista efectiva se inyecta desde el tfvars de custodia (fuera del repositorio).
