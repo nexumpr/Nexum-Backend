@@ -55,6 +55,7 @@ func NewOnboardingHandler(
 	service *appOnboarding.Service,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *OnboardingHandler {
 	if logger == nil {
@@ -62,9 +63,11 @@ func NewOnboardingHandler(
 	}
 	h := &OnboardingHandler{service: service, logger: logger}
 	if service != nil && tokens != nil && sessions != nil {
-		protected := middleware.AuthenticateBearerWithSession(tokens, sessions)
-		h.protected = protected(http.HandlerFunc(h.serveGet))
-		h.protectedPatch = protected(http.HandlerFunc(h.servePatch))
+		protegido := middleware.AuthenticateBearerWithSession(tokens, sessions)
+		// Ambas rutas (E018 GET y E019 PATCH) comparten la clase `onboarding`: la cuota es
+		// por usuario y por dominio, no por verbo. Dentro de la cadena autenticada.
+		h.protected = protegido(http.HandlerFunc(LimitarPorUsuario(limitador, "onboarding", h.serveGet)))
+		h.protectedPatch = protegido(http.HandlerFunc(LimitarPorUsuario(limitador, "onboarding", h.servePatch)))
 	}
 	return h
 }

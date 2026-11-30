@@ -34,13 +34,14 @@ func NewGoalsListHandler(
 	service *appGoals.Service,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *GoalsListHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	h := &GoalsListHandler{service: service, logger: logger}
-	h.protected = cadenaMetas(service, tokens, sessions, h.serve)
+	h.protected = cadenaMetas(service, tokens, sessions, LimitarPorUsuario(limitador, "goals", h.serve))
 	return h
 }
 

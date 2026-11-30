@@ -15,6 +15,19 @@ import (
 // identificador lo hashea el limitador; nunca se guarda en claro.
 const cuotaOleada1PorMinuto int64 = 120
 
+// limitadorOleada1 construye el limitador distribuido de las rutas de la Oleada 1 con la
+// misma cuota (120 req/min). Devuelve nil sin Redis: la cuota se omite (fail-open) en lugar
+// de simularse, y el handler compone la cadena sin limitador.
+//
+// Se crea una instancia por endpoint: el estado vive en Redis (clave por clase y sujeto),
+// no en el proceso, de modo que dos nodos comparten la misma cuota.
+func limitadorOleada1(d *dependenciasOleada) nexumhttp.LimitadorRuta {
+	if d == nil || d.Redis == nil {
+		return nil
+	}
+	return cacheinfra.NewAuthRateLimiter(d.Redis, cuotaOleada1PorMinuto, time.Minute)
+}
+
 func init() {
 	registrarOleada1(montajeOleada{
 		ID:     "E022",

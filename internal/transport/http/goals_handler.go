@@ -91,6 +91,7 @@ func NewGoalsCreateHandler(
 	service *appGoals.Service,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *GoalsCreateHandler {
 	if logger == nil {
@@ -98,7 +99,9 @@ func NewGoalsCreateHandler(
 	}
 	h := &GoalsCreateHandler{service: service, logger: logger}
 	if service != nil && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.serve))
+		// Cuota distribuida por usuario con la clase `goals` (misma que el resto de metas).
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "goals", h.serve))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

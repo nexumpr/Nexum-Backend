@@ -62,6 +62,7 @@ func NewDeleteAccountHandler(
 	service *appAccount.DeletionService,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *DeleteAccountHandler {
 	if logger == nil {
@@ -69,7 +70,11 @@ func NewDeleteAccountHandler(
 	}
 	h := &DeleteAccountHandler{service: service, logger: logger}
 	if service != nil && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.serve))
+		// Cuota distribuida por usuario con la clase `account_deletion`: es una operación
+		// destructiva y no debe quedar fuera del control de abuso. Dentro de la cadena
+		// autenticada: necesita el `sub`.
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "account_deletion", h.serve))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

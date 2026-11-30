@@ -74,7 +74,7 @@ func e016HTTPHandler(store appPrivacy.ConsentsStore) *internalhttp.ConsentsHandl
 		servicio = appPrivacy.NewConsentsService(store, []byte(e016ClaveCursores)).
 			WithClock(func() time.Time { return e016HTTPAhora })
 	}
-	return internalhttp.NewConsentsHandler(servicio, e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewConsentsHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 func e016HTTPPeticion(token, query string) *http.Request {
@@ -309,7 +309,7 @@ func TestE016HTTPSesionRevocada(t *testing.T) {
 	sesiones := newE004Sesiones()
 	sesiones.revocar(e004HTTPSesion)
 	servicio := appPrivacy.NewConsentsService(store, []byte(e016ClaveCursores))
-	handler := internalhttp.NewConsentsHandler(servicio, e004TokensValidos(), sesiones, silencioso())
+	handler := internalhttp.NewConsentsHandler(servicio, e004TokensValidos(), sesiones, nil, silencioso())
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, e016HTTPPeticion("jwt-valido", ""))

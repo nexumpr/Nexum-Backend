@@ -80,6 +80,6 @@ func montarE016(d *dependenciasOleada) {
 			slog.String("motivo", "sin_persistencia_credenciales_autorizador_o_clave_cursor"))
 	}
 
-	handler := nexumhttp.NewConsentsHandler(servicio, verificadorTokens, autorizadorSesiones, logger)
+	handler := nexumhttp.NewConsentsHandler(servicio, verificadorTokens, autorizadorSesiones, limitadorOleada1(d), logger)
 	d.Router.HandleFunc(http.MethodGet, "/users/me/consents", handler.ServeHTTP)
 }

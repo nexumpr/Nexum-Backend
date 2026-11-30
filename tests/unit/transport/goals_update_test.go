@@ -54,7 +54,7 @@ func (s e041HTTPStoreFallo) UpdateGoal(context.Context, appGoals.UpdateWrite) (*
 }
 
 func e041Handler(store appGoals.Store) http.Handler {
-	return internalhttp.NewGoalPatchHandler(e038HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewGoalPatchHandler(e038HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 func e041Peticion(token, goalID, ifMatch, cuerpo string) *http.Request {
@@ -255,7 +255,7 @@ func TestE041HTTP422Y409(t *testing.T) {
 // TestE041HTTP503 cubre el fail-closed sin servicio y con el almacén caído.
 func TestE041HTTP503(t *testing.T) {
 	t.Run("sin servicio", func(t *testing.T) {
-		handler := internalhttp.NewGoalPatchHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())
+		handler := internalhttp.NewGoalPatchHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, e041Peticion("jwt-valido", e038UUID(1), `"v1"`, `{"name":"x"}`))
 		if rec.Code != http.StatusServiceUnavailable {

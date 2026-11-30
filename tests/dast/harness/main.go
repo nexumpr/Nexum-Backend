@@ -349,9 +349,9 @@ func ejecutar() error {
 	perfil := nuevoPerfilMemoria()
 	servicioPerfil := appProfile.NewService(perfil).WithUpdateStore(perfil)
 	router.HandleFunc(http.MethodGet, "/users/me",
-		nexumhttp.NewProfileHandler(servicioPerfil, proveedor, autorizadorSintetico{}, logger).ServeHTTP)
+		nexumhttp.NewProfileHandler(servicioPerfil, proveedor, autorizadorSintetico{}, nil, logger).ServeHTTP)
 	router.HandleFunc(http.MethodPatch, "/users/me",
-		nexumhttp.NewProfileHandler(servicioPerfil, proveedor, autorizadorSintetico{}, logger).ServeHTTP)
+		nexumhttp.NewProfileHandler(servicioPerfil, proveedor, autorizadorSintetico{}, nil, logger).ServeHTTP)
 
 	// Preferencias de notificación (E057/E058).
 	preferencias := nuevasPreferenciasMemoria()
