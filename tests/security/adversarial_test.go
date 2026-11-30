@@ -252,10 +252,27 @@ func TestCabecerasDeSeguridad(t *testing.T) {
 		"X-Content-Type-Options":    "nosniff",
 		"X-Frame-Options":           "DENY",
 		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+		"Content-Security-Policy":   "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+		"Referrer-Policy":           "no-referrer",
+		"Permissions-Policy":        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
 	} {
 		if rec.Header().Get(cabecera) != valor {
 			t.Errorf("%s: esperado %q, obtenido %q", cabecera, valor, rec.Header().Get(cabecera))
 		}
+	}
+}
+
+func TestCabecerasDeSeguridadSinTLSNoDeclaranHSTS(t *testing.T) {
+	handler := middleware.SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Error("sin TLS no se debe declarar HSTS")
+	}
+	if rec.Header().Get("Content-Security-Policy") == "" {
+		t.Error("CSP debe aplicarse también sin TLS")
 	}
 }
 
