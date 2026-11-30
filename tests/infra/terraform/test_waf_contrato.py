@@ -331,7 +331,7 @@ class EntornoH08I(unittest.TestCase):
 
 
 class OverridesWafEnElEntorno(unittest.TestCase):
-    """H09-90 §5: un apply rutinario NO puede activar Block (defaults seguros)."""
+    """H09-90 §5: defaults seguros para las gestionadas; rate-limit con interruptor explicito."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -339,6 +339,7 @@ class OverridesWafEnElEntorno(unittest.TestCase):
         cls.main = _leer(ENV / "main.tf")
 
     def test_defaults_nulos_heredan_el_modo_vigente(self) -> None:
+        """Las tres siguen null; el pase de rate-limit se controla con su booleano."""
         self.assertRegex(self.vars["waf_modo"], r'default\s*=\s*"count"')
         for nombre in ("waf_modo_rate_limit", "waf_modo_common", "waf_modo_bad_inputs"):
             texto = self.vars[nombre]
@@ -383,6 +384,128 @@ class OverridesWafEnElEntorno(unittest.TestCase):
         self.assertIn("Matriz de modos WAF (terraform test)", workflow)
         self.assertIn("working-directory: tests/fixtures/terraform/waf_modos", workflow)
         self.assertIn("terraform test", workflow)
+
+
+class RateLimitBlockReversible(unittest.TestCase):
+    """Pase reversible de `rate-limit-ip` a Block: una variable, cero efectos colaterales.
+
+    El bloque `action` se emite con `dynamic` complementarios sobre
+    `local.modo_rate_limit`, de modo que `waf_rate_limit_bloquea = true` produce
+    exactamente `block {}` y `false` deja `count {}`. Las gestionadas y el
+    `default_action` no consultan el interruptor.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.main = _leer(MODULO_WAF / "main.tf")
+        cls.vars = _leer(MODULO_WAF / "variables.tf")
+        cls.outs = _leer(MODULO_WAF / "outputs.tf")
+        cls.env_main = _leer(ENV / "main.tf")
+        cls.env_vars = _leer(ENV / "variables.tf")
+        cls.recursos = recursos(cls.main)
+        cls.variables = variables(cls.vars)
+        cls.env_variables = variables(cls.env_vars)
+        cls.acl = cls.recursos[("aws_wafv2_web_acl", "principal")]
+
+    def test_interruptor_con_defecto_count(self) -> None:
+        texto = self.variables["waf_rate_limit_bloquea"]
+        self.assertIn("type        = bool", texto)
+        self.assertIn("default     = false", texto)
+
+    def test_entorno_no_activa_el_bloqueo_por_defecto(self) -> None:
+        # Fusionar el soporte no debe activar WAF Block: el siguiente plan (por
+        # ejemplo la revocacion de Redis) heredaria el default y cambiaria el
+        # modo efectivo sin Gate propio. La activacion exige tfvars de custodia.
+        texto = self.env_variables["waf_rate_limit_bloquea"]
+        self.assertIn("type        = bool", texto)
+        self.assertIn("default     = false", texto)
+        modulo = bloque(self.env_main, 'module "waf"')
+        self.assertIn("waf_rate_limit_bloquea = var.waf_rate_limit_bloquea", modulo)
+
+    def test_precedencia_del_interruptor(self) -> None:
+        self.assertIn(
+            'var.waf_rate_limit_bloquea ? "block" : coalesce(var.modo_rate_limit, var.modo)',
+            self.main,
+        )
+
+    def test_true_emite_block_y_false_emite_count(self) -> None:
+        acciones = bloques(self.acl, 'dynamic "action"')
+        self.assertEqual(len(acciones), 2)
+        con_count = [a for a in acciones if "count {}" in a]
+        con_block = [a for a in acciones if "block {}" in a]
+        self.assertEqual(len(con_count), 1)
+        self.assertEqual(len(con_block), 1)
+        # Complementarios sobre el mismo modo efectivo: exactamente uno se emite.
+        self.assertIn('local.modo_rate_limit == "block" ? [] : [1]', con_count[0])
+        self.assertIn('local.modo_rate_limit == "block" ? [1] : []', con_block[0])
+        for accion in acciones:
+            self.assertNotIn("waf_rate_limit_bloquea", accion)
+            self.assertNotIn("modo_common", accion)
+            self.assertNotIn("modo_bad_inputs", accion)
+
+    def test_default_action_sigue_allow(self) -> None:
+        cuerpo = bloque(self.acl, "default_action")
+        self.assertIn("allow {}", cuerpo)
+        self.assertNotIn("block {}", cuerpo)
+        self.assertNotIn("count {}", cuerpo)
+        self.assertNotIn("waf_rate_limit_bloquea", cuerpo)
+
+    def test_gestionadas_siguen_en_count_en_ambos_casos(self) -> None:
+        # Sus modos efectivos solo dependen de sus overrides, nunca del interruptor.
+        self.assertIn("modo_common     = coalesce(var.modo_common, var.modo)", self.main)
+        self.assertIn("modo_bad_inputs = coalesce(var.modo_bad_inputs, var.modo)", self.main)
+        for linea in self.main.splitlines():
+            if "modo_common" in linea or "modo_bad_inputs" in linea:
+                self.assertNotIn("waf_rate_limit_bloquea", linea)
+        self.assertIn("modo = local.modo_common", self.main)
+        self.assertIn("modo = local.modo_bad_inputs", self.main)
+        overrides = bloques(self.acl, "override_action")
+        self.assertEqual(len(overrides), 1)  # plantilla dinámica de las gestionadas
+        self.assertIn('rule.value.modo == "block" ? [] : [1]', overrides[0])
+        self.assertIn('rule.value.modo == "block" ? [1] : []', overrides[0])
+
+    def test_limite_y_ventana_sin_cambios(self) -> None:
+        rate = bloque(self.acl, "rate_based_statement")
+        attrs = atributos(rate)
+        self.assertEqual(attrs.get("limit"), "var.rate_limit")
+        self.assertNotIn("waf_rate_limit_bloquea", rate)
+        self.assertIn("aggregate_key_type", rate)
+        self.assertIn("default     = 2000", self.variables["rate_limit"])
+        self.assertIn("default     = 2000", self.env_variables["waf_rate_limit"])
+        self.assertIn('ventana             = "300 s"', self.outs)
+
+    def test_identidad_de_la_regla_sin_cambios(self) -> None:
+        attrs = atributos(self.acl)
+        self.assertEqual(attrs.get("name"), '"${local.nombre}-api"')
+        self.assertEqual(attrs.get("scope"), "var.scope")
+        self.assertRegex(self.acl, r'name\s*=\s*"rate-limit-ip"')
+        self.assertRegex(self.acl, r"priority\s*=\s*0")
+
+    def test_banco_terraform_cubre_el_interruptor(self) -> None:
+        banco = RAIZ / "tests" / "fixtures" / "terraform" / "waf_modos" / "waf_modos.tftest.hcl"
+        texto = _leer(banco)
+        for caso in (
+            "interruptor_rate_limit_block",
+            "interruptor_apagado_rollback",
+            "interruptor_prevalece_sobre_override",
+        ):
+            self.assertIn(caso, texto)
+
+    def test_banco_declara_y_cablea_el_interruptor(self) -> None:
+        """El fixture raíz debe declarar la variable y pasarla al módulo.
+
+        Sin esto, `variables { waf_rate_limit_bloquea = true }` en el .tftest
+        se ignora ("Value for undeclared variable") y el módulo recibe el
+        default `false`: los casos 10 y 12 fallarían en `terraform test`.
+        """
+        fixture = RAIZ / "tests" / "fixtures" / "terraform" / "waf_modos" / "main.tf"
+        texto = _leer(fixture)
+        declarada = variables(texto)
+        self.assertIn("waf_rate_limit_bloquea", declarada)
+        self.assertIn("type    = bool", declarada["waf_rate_limit_bloquea"])
+        self.assertIn("default = false", declarada["waf_rate_limit_bloquea"])
+        modulo = bloque(texto, 'module "waf"')
+        self.assertIn("waf_rate_limit_bloquea = var.waf_rate_limit_bloquea", modulo)
 
 
 if __name__ == "__main__":
