@@ -155,7 +155,14 @@ func run(ctx context.Context, cfg nexumhttp.ServerConfig, logger *slog.Logger) e
 	if errTokens == nil && proveedorTokens != nil {
 		verificadorTokens = proveedorTokens
 	}
-	logoutHandler := nexumhttp.NewLogoutHandler(logoutService, verificadorTokens, logoutStore, logger)
+	// Cuota distribuida de E004 (clase `auth_logout`, 120 req/min por usuario). Sin Redis el
+	// limitador es nil y la cuota se omite; nunca se sustituye por un contador local que no
+	// se comparte entre los dos nodos.
+	var logoutLimiter nexumhttp.LimitadorRuta
+	if clienteRedis != nil {
+		logoutLimiter = cacheinfra.NewAuthRateLimiter(clienteRedis, 120, time.Minute)
+	}
+	logoutHandler := nexumhttp.NewLogoutHandler(logoutService, verificadorTokens, logoutStore, logoutLimiter, logger)
 	router.HandleFunc(http.MethodPost, "/auth/logout", logoutHandler.ServeHTTP)
 
 	// H08-E / E005: recuperacion de contrasena. SES real, persistentcia DynamoDB,

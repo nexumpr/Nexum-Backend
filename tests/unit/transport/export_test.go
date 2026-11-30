@@ -308,7 +308,7 @@ func e020HTTPServicio(fuente *e020HTTPFuente) *appExport.Service {
 }
 
 func e020HTTPHandler(fuente *e020HTTPFuente, sesiones *e004Sesiones, tokens *e004Tokens) http.Handler {
-	return internalhttp.NewExportHandler(e020HTTPServicio(fuente), tokens, sesiones, silencioso())
+	return internalhttp.NewExportHandler(e020HTTPServicio(fuente), tokens, sesiones, nil, silencioso())
 }
 
 func e020HTTPPeticion(ruta, token string) *http.Request {
@@ -702,11 +702,11 @@ func TestE020HTTP503SinFuente(t *testing.T) {
 		nombre  string
 		handler http.Handler
 	}{
-		{"sin servicio", internalhttp.NewExportHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"servicio sin fuente", internalhttp.NewExportHandler(servicioSinFuente, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"servicio sin clave de cursor", internalhttp.NewExportHandler(servicioSinSecreto, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"sin proveedor de tokens", internalhttp.NewExportHandler(servicioCompleto, nil, newE004Sesiones(), silencioso())},
-		{"sin autorizador de sesion", internalhttp.NewExportHandler(servicioCompleto, e004TokensValidos(), nil, silencioso())},
+		{"sin servicio", internalhttp.NewExportHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"servicio sin fuente", internalhttp.NewExportHandler(servicioSinFuente, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"servicio sin clave de cursor", internalhttp.NewExportHandler(servicioSinSecreto, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"sin proveedor de tokens", internalhttp.NewExportHandler(servicioCompleto, nil, newE004Sesiones(), nil, silencioso())},
+		{"sin autorizador de sesion", internalhttp.NewExportHandler(servicioCompleto, e004TokensValidos(), nil, nil, silencioso())},
 		{"fuente caida", e020HTTPHandler(fuenteCaida, newE004Sesiones(), e004TokensValidos())},
 	}
 	for _, caso := range casos {

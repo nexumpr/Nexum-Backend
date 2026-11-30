@@ -84,7 +84,7 @@ func montarE020(d *dependenciasOleada3) {
 			slog.String("motivo", "sin_credenciales_o_autorizador"))
 	}
 
-	handler := nexumhttp.NewExportHandler(servicio, d.Tokens, d.Authorizer, logger)
+	handler := nexumhttp.NewExportHandler(servicio, d.Tokens, d.Authorizer, limitadorOleada3(d), logger)
 	d.Router.HandleFunc(http.MethodGet, "/users/me/export", handler.ServeHTTP)
 }
 

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexumpr/Nexum-Backend/internal/adapters/memory"
 	financial "github.com/nexumpr/Nexum-Backend/internal/application/financial"
 	identity "github.com/nexumpr/Nexum-Backend/internal/application/identity"
 	"github.com/nexumpr/Nexum-Backend/internal/infrastructure/security"
@@ -290,24 +289,55 @@ func TestBodyGrandeSeRechaza(t *testing.T) {
 	}
 }
 
-func TestRateLimiterDevuelve429ConRetryAfter(t *testing.T) {
-	cacheCompartida := memory.NewMemoryCache()
-	rl := middleware.NewRateLimiter(cacheCompartida, 2, time.Minute)
-	handler := rl.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	codigos := make([]int, 0, 3)
-	for i := 0; i < 3; i++ {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
-		req.RemoteAddr = "10.0.0.1:1234"
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		codigos = append(codigos, rec.Code)
-		if rec.Code == http.StatusTooManyRequests && rec.Header().Get("Retry-After") == "" {
-			t.Errorf("429 debe incluir Retry-After")
-		}
+// cuotaDePrueba reproduce la interfaz LimitadorRuta sin Redis.
+type cuotaDePrueba struct {
+	permitido bool
+	retry     time.Duration
+	err       error
+}
+
+func (c cuotaDePrueba) Allow(context.Context, string, string) (bool, time.Duration, error) {
+	return c.permitido, c.retry, c.err
+}
+
+// La cuota viva es la distribuida (Redis) aplicada por `LimitarPorUsuario`/`LimitarPorIP`.
+// El limitador heredado `middleware.RateLimiter` se retiró el 2026-11-30: mantenía la ventana
+// en memoria por proceso, confiaba en `X-Forwarded-For` sin validar y emitía un código fuera
+// del enum contractual; ninguna ruta lo cableaba. Esta prueba fija el contrato del control
+// real en el borde HTTP: 429 con `RATE_LIMITED` y `Retry-After`.
+func TestCuotaDistribuidaDevuelve429ConRetryAfter(t *testing.T) {
+	handler := transport.LimitarPorUsuario(cuotaDePrueba{permitido: false, retry: 42 * time.Second}, "security_test",
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	peticion := httptest.NewRequest(http.MethodGet, "/api/v1/income", nil)
+	peticion = peticion.WithContext(context.WithValue(peticion.Context(), middleware.UserIDKey, "usuario-a"))
+	rec := httptest.NewRecorder()
+	handler(rec, peticion)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("se esperaba 429, obtenido %d", rec.Code)
 	}
-	if codigos[2] != http.StatusTooManyRequests {
-		t.Errorf("la tercera peticion debe dar 429, obtenido %v", codigos)
+	if rec.Header().Get("Retry-After") != "42" {
+		t.Fatalf("Retry-After inesperado: %q", rec.Header().Get("Retry-After"))
+	}
+	if !strings.Contains(rec.Body.String(), "RATE_LIMITED") {
+		t.Fatalf("el 429 debe usar el código contractual RATE_LIMITED: %s", rec.Body.String())
+	}
+
+	// Sin identidad verificada no se inventa una cuota compartida: la petición sigue su curso
+	// y el middleware autenticado es quien decide (401).
+	sinIdentidad := httptest.NewRecorder()
+	handler(sinIdentidad, httptest.NewRequest(http.MethodGet, "/api/v1/income", nil))
+	if sinIdentidad.Code != http.StatusOK {
+		t.Fatalf("sin sub no debe aplicarse cuota por usuario: %d", sinIdentidad.Code)
+	}
+
+	// Fail-open: un fallo de Redis no convierte la cuota en una caída de disponibilidad.
+	caido := transport.LimitarPorUsuario(cuotaDePrueba{err: errors.New("redis no disponible")}, "security_test",
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	recCaido := httptest.NewRecorder()
+	caido(recCaido, peticion)
+	if recCaido.Code != http.StatusOK {
+		t.Fatalf("un fallo del limitador debe ser fail-open, obtenido %d", recCaido.Code)
 	}
 }

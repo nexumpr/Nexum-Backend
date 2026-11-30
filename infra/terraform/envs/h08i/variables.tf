@@ -398,7 +398,7 @@ variable "waf_fallback_behavior" {
 }
 
 variable "waf_logging_habilitado" {
-  description = "Logging de WAF a CloudWatch Logs (coste variable no presupuestado); false por defecto"
+  description = "Logging de WAF a CloudWatch Logs (coste variable no presupuestado); false por defecto. Al activarlo se redactan authorization, cookie, x-api-key y query strings sensibles; las reglas siguen en Count."
   type        = bool
   default     = false
 }
@@ -411,6 +411,17 @@ variable "waf_logging_retencion_dias" {
   validation {
     condition     = contains([1, 3, 5, 7, 14, 30], var.waf_logging_retencion_dias)
     error_message = "waf_logging_retencion_dias debe ser 1, 3, 5, 7, 14 o 30."
+  }
+}
+
+variable "waf_logging_skip_destroy" {
+  description = "Conserva el log group `aws-waf-logs-*` ante destroy; exige waf_logging_habilitado=true. false por defecto."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.waf_logging_skip_destroy || var.waf_logging_habilitado
+    error_message = "waf_logging_skip_destroy=true exige waf_logging_habilitado=true."
   }
 }
 

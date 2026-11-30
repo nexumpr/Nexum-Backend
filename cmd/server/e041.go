@@ -51,6 +51,6 @@ func montarE041(d *dependenciasOleada2) {
 			slog.String("motivo", "sin_credenciales_o_autorizador"))
 	}
 
-	handler := nexumhttp.NewGoalPatchHandler(servicio, d.Tokens, d.Authorizer, logger)
+	handler := nexumhttp.NewGoalPatchHandler(servicio, d.Tokens, d.Authorizer, limitadorOleada2(d), logger)
 	d.Router.HandleFunc(http.MethodPatch, "/goals/{goalId}", handler.ServeHTTP)
 }

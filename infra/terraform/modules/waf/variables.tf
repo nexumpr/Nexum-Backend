@@ -178,10 +178,13 @@ variable "muestrear_solicitudes" {
   default     = true
 }
 
-variable "habilitar_logging" {
+variable "habilitar_logging_waf" {
   description = <<-EOT
-    Logging de WAF a CloudWatch Logs. Deshabilitado por defecto: la ingesta no
-    está presupuestada en I-000/H09-90 y su coste es variable (`NOT_VERIFIED`).
+    Logging de WAF a CloudWatch Logs. Deshabilitado por defecto (`false`): la
+    ingesta no está presupuestada en I-000/H09-90 y su coste es variable
+    (`NOT_VERIFIED`). Al activarlo se crea un log group `aws-waf-logs-*` y una
+    configuración de logging con redacción de cabeceras y query strings
+    sensibles. No cambia el modo de las reglas: siguen en `Count`.
   EOT
   type        = bool
   default     = false
@@ -195,6 +198,47 @@ variable "retencion_logging_dias" {
   validation {
     condition     = contains([1, 3, 5, 7, 14, 30], var.retencion_logging_dias)
     error_message = "retencion_logging_dias debe ser 1, 3, 5, 7, 14 o 30."
+  }
+}
+
+variable "logging_waf_skip_destroy" {
+  description = <<-EOT
+    `skip_destroy` del log group `aws-waf-logs-*`. `false` (por defecto) permite
+    retirar el log group al desactivar el logging; `true` conserva los logs ante
+    un destroy accidental y exige desactivarlo en dos pasos. Coherente: sólo
+    puede ser `true` si `habilitar_logging_waf` es `true`.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "redactar_query_strings_waf" {
+  description = <<-EOT
+    Nombres exactos de parámetros de query string que se redactan en los logs
+    de WAF (`single_query_argument`). No se redacta la query completa: eso
+    ocultaría parámetros de diagnóstico no sensibles. Lista vacía desactiva la
+    redacción por nombre; las cabeceras `authorization`, `cookie` y `x-api-key`
+    se redactan siempre.
+  EOT
+  type        = list(string)
+  default     = ["access_token", "api_key", "code", "id_token", "password", "refresh_token", "token"]
+
+  validation {
+    condition = alltrue([
+      for nombre in var.redactar_query_strings_waf :
+      can(regex("^[A-Za-z0-9_.-]{1,64}$", nombre))
+    ])
+    error_message = "Cada parámetro a redactar debe ser un nombre de query string válido (1-64, letras, dígitos, _, . o -)."
+  }
+
+  validation {
+    condition     = length(var.redactar_query_strings_waf) == length(distinct(var.redactar_query_strings_waf))
+    error_message = "redactar_query_strings_waf no admite duplicados."
+  }
+
+  validation {
+    condition     = length(var.redactar_query_strings_waf) <= 20
+    error_message = "redactar_query_strings_waf admite como máximo 20 parámetros."
   }
 }
 

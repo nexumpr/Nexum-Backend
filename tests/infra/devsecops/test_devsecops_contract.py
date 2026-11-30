@@ -137,9 +137,12 @@ class DocumentacionDeSeguridad(unittest.TestCase):
         ruta = RAIZ / "tests" / "security" / "rate_limit_test.go"
         self.assertTrue(ruta.is_file())
         texto = _leer(ruta)
-        self.assertIn("TestCaracterizaDefectoHTTPRateLimitLocalYConfiaXFF", texto)
+        # H09F Q17: el limitador heredado se elimino; la evidencia real son las
+        # pruebas del limitador distribuido y de la cadena confiable de IP.
+        self.assertIn("TestCuotaPorIPUsaElVisorDeLaCadenaConfiable", texto)
+        self.assertIn("TestCuotaPorIPDenegadaEmiteContrato", texto)
+        self.assertIn("TestCuotaPorIPIgnoraCadenaNoAcreditable", texto)
         self.assertIn("TestInfraRateLimitCoordinaPorCacheCompartida", texto)
-        self.assertIn("NO demuestra Redis real", texto)
 
     def test_matriz_declara_ejecutado_y_not_run(self) -> None:
         texto = _leer(MATRIZ)
@@ -193,7 +196,7 @@ class PruebasAdversariales(unittest.TestCase):
             "TestCORSRechazaOrigenNoAutorizado",
             "TestCabecerasDeSeguridad",
             "TestBodyGrandeSeRechaza",
-            "TestRateLimiterDevuelve429ConRetryAfter",
+            "TestCuotaDistribuidaDevuelve429ConRetryAfter",
         ):
             self.assertIn(f"func {nombre}(", self.texto, nombre)
 

@@ -63,7 +63,7 @@ func e018HTTPHandler(almacen appOnboarding.Store) *internalhttp.OnboardingHandle
 	if almacen != nil {
 		servicio = appOnboarding.NewService(almacen).WithClock(func() time.Time { return e018HTTPAhora })
 	}
-	return internalhttp.NewOnboardingHandler(servicio, e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewOnboardingHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 // e018HTTPTokens devuelve tokens con los sujetos de las dos cuentas de prueba.
@@ -98,6 +98,7 @@ func TestE018HTTPAutenticacion(t *testing.T) {
 				appOnboarding.NewService(newE018HTTPAlmacen()),
 				e004TokensValidos(),
 				sesiones,
+				nil,
 				silencioso(),
 			)
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/users/me/onboarding", nil)
@@ -261,9 +262,9 @@ func TestE018HTTPFallaCerrado(t *testing.T) {
 		nombre  string
 		handler *internalhttp.OnboardingHandler
 	}{
-		{"sin servicio", internalhttp.NewOnboardingHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"sin tokens", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE018HTTPAlmacen()), nil, newE004Sesiones(), silencioso())},
-		{"sin autorizador", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE018HTTPAlmacen()), e004TokensValidos(), nil, silencioso())},
+		{"sin servicio", internalhttp.NewOnboardingHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"sin tokens", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE018HTTPAlmacen()), nil, newE004Sesiones(), nil, silencioso())},
+		{"sin autorizador", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE018HTTPAlmacen()), e004TokensValidos(), nil, nil, silencioso())},
 		{"almacen caido", e018HTTPHandler(caido)},
 	}
 	for _, caso := range casos {
@@ -290,6 +291,7 @@ func TestE018HTTPAislamiento(t *testing.T) {
 		appOnboarding.NewService(almacen),
 		e018HTTPTokens(),
 		e004SesionesAmpliada{},
+		nil,
 		silencioso(),
 	)
 

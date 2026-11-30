@@ -119,7 +119,7 @@ func e039HTTPServicio(store appGoals.Store) *appGoals.Service {
 }
 
 func e039Handler(store appGoals.Store) http.Handler {
-	return internalhttp.NewGoalsCreateHandler(e039HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewGoalsCreateHandler(e039HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 func e039Peticion(token, cuerpo, clave string) *http.Request {
@@ -353,7 +353,7 @@ func TestE039HTTPConflicto(t *testing.T) {
 // TestE039HTTPFallaCerrado cubre los 503: sin servicio, sin lectura y sin escritura.
 func TestE039HTTPFallaCerrado(t *testing.T) {
 	t.Run("sin servicio", func(t *testing.T) {
-		handler := internalhttp.NewGoalsCreateHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())
+		handler := internalhttp.NewGoalsCreateHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 		rec := e039Ejecutar(handler, e039Peticion("jwt-valido", e039HTTPCuerpoBase, e039HTTPClave))
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("esperado 503, obtenido %d", rec.Code)

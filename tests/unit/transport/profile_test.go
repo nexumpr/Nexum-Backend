@@ -54,7 +54,7 @@ func e012HTTPHandler(store appProfile.Store, sesiones ports.SessionAuthorizer) *
 	if store != nil {
 		servicio = appProfile.NewService(store)
 	}
-	return internalhttp.NewProfileHandler(servicio, e004TokensValidos(), sesiones, silencioso())
+	return internalhttp.NewProfileHandler(servicio, e004TokensValidos(), sesiones, nil, silencioso())
 }
 
 // TestE012HTTPEsquemaExacto cubre T01: 200 con exactamente los seis campos del contrato y

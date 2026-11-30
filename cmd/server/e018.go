@@ -36,7 +36,7 @@ func montarE018(d *dependenciasOleada) {
 // sólo envuelve el cliente DynamoDB y el material JWT existentes.
 func nuevoHandlerOnboarding(d *dependenciasOleada) *nexumhttp.OnboardingHandler {
 	if d == nil {
-		return nexumhttp.NewOnboardingHandler(nil, nil, nil, slog.Default())
+		return nexumhttp.NewOnboardingHandler(nil, nil, nil, nil, slog.Default())
 	}
 
 	logger := d.Logger
@@ -80,5 +80,5 @@ func nuevoHandlerOnboarding(d *dependenciasOleada) *nexumhttp.OnboardingHandler 
 			slog.String("motivo", "sin_persistencia_credenciales_o_autorizador"))
 	}
 
-	return nexumhttp.NewOnboardingHandler(servicio, tokens, autorizador, logger)
+	return nexumhttp.NewOnboardingHandler(servicio, tokens, autorizador, limitadorOleada1(d), logger)
 }

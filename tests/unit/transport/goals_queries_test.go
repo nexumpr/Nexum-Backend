@@ -139,7 +139,7 @@ func e038HTTPServicio(store appGoals.Store) *appGoals.Service {
 }
 
 func e040Handler(store appGoals.Store) http.Handler {
-	return internalhttp.NewGoalGetHandler(e038HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewGoalGetHandler(e038HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 func e038MetaHTTP(t *testing.T, userID, id string, status domainGoal.Status, savedCents int64) domainGoal.Goal {
@@ -261,7 +261,7 @@ func TestE040HTTP401Y503(t *testing.T) {
 		}
 	})
 	t.Run("sin servicio", func(t *testing.T) {
-		handler := internalhttp.NewGoalGetHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())
+		handler := internalhttp.NewGoalGetHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, e040Peticion("jwt-valido", e038UUID(1)))
 		if rec.Code != http.StatusServiceUnavailable {

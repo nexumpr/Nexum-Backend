@@ -37,6 +37,7 @@ func NewExportHandler(
 	service *appExport.Service,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *ExportHandler {
 	if logger == nil {
@@ -44,7 +45,10 @@ func NewExportHandler(
 	}
 	h := &ExportHandler{service: service, logger: logger}
 	if service != nil && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.serve))
+		// Cuota distribuida por usuario con la clase `export`. La exportación es una lectura
+		// costosa; queda dentro de la cadena autenticada porque necesita el `sub`.
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "export", h.serve))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

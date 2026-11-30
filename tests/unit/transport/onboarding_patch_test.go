@@ -133,7 +133,7 @@ func e019HTTPHandler(almacen appOnboarding.Store) *internalhttp.OnboardingHandle
 	if almacen != nil {
 		servicio = appOnboarding.NewService(almacen).WithClock(func() time.Time { return e019HTTPAhora })
 	}
-	return internalhttp.NewOnboardingHandler(servicio, e018HTTPTokens(), e004SesionesAmpliada{}, silencioso())
+	return internalhttp.NewOnboardingHandler(servicio, e018HTTPTokens(), e004SesionesAmpliada{}, nil, silencioso())
 }
 
 func e019Peticion(cuerpo string) *http.Request {
@@ -339,6 +339,7 @@ func TestE019HTTP401(t *testing.T) {
 				appOnboarding.NewService(almacen),
 				e004TokensValidos(),
 				sesiones,
+				nil,
 				silencioso(),
 			)
 			req := httptest.NewRequest(http.MethodPatch, e019RutaOnboarding, strings.NewReader(`{"completedSteps":[]}`))
@@ -412,9 +413,9 @@ func TestE019HTTP503(t *testing.T) {
 		nombre  string
 		handler *internalhttp.OnboardingHandler
 	}{
-		{"sin servicio", internalhttp.NewOnboardingHandler(nil, e018HTTPTokens(), e004SesionesAmpliada{}, silencioso())},
-		{"sin tokens", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE019HTTPAlmacen()), nil, e004SesionesAmpliada{}, silencioso())},
-		{"sin autorizador", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE019HTTPAlmacen()), e018HTTPTokens(), nil, silencioso())},
+		{"sin servicio", internalhttp.NewOnboardingHandler(nil, e018HTTPTokens(), e004SesionesAmpliada{}, nil, silencioso())},
+		{"sin tokens", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE019HTTPAlmacen()), nil, e004SesionesAmpliada{}, nil, silencioso())},
+		{"sin autorizador", internalhttp.NewOnboardingHandler(appOnboarding.NewService(newE019HTTPAlmacen()), e018HTTPTokens(), nil, nil, silencioso())},
 		{"lectura caida", e019HTTPHandler(lecturaCaida)},
 		{"escritura caida", e019HTTPHandler(escrituraCaida)},
 	}
@@ -531,6 +532,7 @@ func TestE019HTTPAutorizadorRechazaNoEscribe(t *testing.T) {
 		appOnboarding.NewService(almacen),
 		e018HTTPTokens(),
 		autorizadorRechazaE019{},
+		nil,
 		silencioso(),
 	)
 	rec := httptest.NewRecorder()

@@ -1,0 +1,25 @@
+{
+  "release_id": "v0.23.0+db129eaa9b99",
+  "commit_runtime": "db129eaa9b99caeea2b47b0d99f023d0932a4852",
+  "ci_run_id": 46352304809,
+  "workflow_productor": ".github/workflows/go-backend.yml",
+  "binario": {
+    "nombre": "nexum-backend-linux-arm64",
+    "bytes": 23553164,
+    "sha256": "e7c2d2672d3df8d09238c8569ff662f82d7bd7154d133afb8301b6efdd7f071c"
+  },
+  "sbom": {
+    "sha256": "16dac6952a61c42ad1df881d37ad7920be65d8e1d539e4c4e3796290e800eb37"
+  },
+  "tag_anotado": "v0.23.0+db129eaa9b99",
+  "github_release": "https://github.com/nexumpr/Nexum-Backend/releases/tag/v0.23.0%2Bdb129eaa9b99",
+  "rollback": {
+    "release_previo": "v0.22.1+eb77efa67bcf",
+    "sha256": "8d700515f3b05a9f520ef8b29b19131b66132dd8122e28371917d790eb678f3d"
+  },
+  "cd_automatico": false,
+  "oidc": {
+    "disponible": false,
+    "motivo": "SCP p-ys0pa0u8: iam:CreateOpenIDConnectProvider explicitDeny"
+  }
+}

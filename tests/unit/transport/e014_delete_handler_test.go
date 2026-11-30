@@ -66,11 +66,11 @@ func e014HTTPPerfil() *appAccount.DeletionProfile {
 
 func e014HTTPHandler(store *e014HTTPStore) *nexumhttp.DeleteAccountHandler {
 	servicio := appAccount.NewDeletionService(store, e014HTTPHasher{})
-	return nexumhttp.NewDeleteAccountHandler(servicio, e004TokensValidos(), newE004Sesiones(), silencioso())
+	return nexumhttp.NewDeleteAccountHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 func e014HTTPHandlerCon(servicio *appAccount.DeletionService, sesiones *e004Sesiones) *nexumhttp.DeleteAccountHandler {
-	return nexumhttp.NewDeleteAccountHandler(servicio, e004TokensValidos(), sesiones, silencioso())
+	return nexumhttp.NewDeleteAccountHandler(servicio, e004TokensValidos(), sesiones, nil, silencioso())
 }
 
 func e014HTTPEjecutar(t *testing.T, handler http.Handler, req *http.Request) (*httptest.ResponseRecorder, map[string]any) {
@@ -277,9 +277,9 @@ func TestE014HTTP503FallaCerrado(t *testing.T) {
 		nombre  string
 		handler http.Handler
 	}{
-		{"servicio ausente", nexumhttp.NewDeleteAccountHandler(nil, e004TokensValidos(), newE004Sesiones(), silencioso())},
-		{"tokens ausentes", nexumhttp.NewDeleteAccountHandler(servicioOK(&e014HTTPStore{perfil: e014HTTPPerfil()}), nil, newE004Sesiones(), silencioso())},
-		{"autorizador ausente", nexumhttp.NewDeleteAccountHandler(servicioOK(&e014HTTPStore{perfil: e014HTTPPerfil()}), e004TokensValidos(), nil, silencioso())},
+		{"servicio ausente", nexumhttp.NewDeleteAccountHandler(nil, e004TokensValidos(), newE004Sesiones(), nil, silencioso())},
+		{"tokens ausentes", nexumhttp.NewDeleteAccountHandler(servicioOK(&e014HTTPStore{perfil: e014HTTPPerfil()}), nil, newE004Sesiones(), nil, silencioso())},
+		{"autorizador ausente", nexumhttp.NewDeleteAccountHandler(servicioOK(&e014HTTPStore{perfil: e014HTTPPerfil()}), e004TokensValidos(), nil, nil, silencioso())},
 		{"persistencia caida", e014HTTPHandler(&e014HTTPStore{cargaErr: errE014HTTPCaida})},
 	}
 	for _, caso := range casos {

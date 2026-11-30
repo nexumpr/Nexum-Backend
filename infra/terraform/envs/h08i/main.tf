@@ -234,19 +234,20 @@ module "waf" {
   entorno   = var.entorno
   etiquetas = var.etiquetas
 
-  habilitar              = var.waf_habilitado
-  scope                  = var.waf_scope
-  region_global          = "us-east-1"
-  modo                   = var.waf_modo
-  modo_rate_limit        = var.waf_modo_rate_limit
-  waf_rate_limit_bloquea = var.waf_rate_limit_bloquea
-  modo_common            = var.waf_modo_common
-  modo_bad_inputs        = var.waf_modo_bad_inputs
-  rate_limit             = var.waf_rate_limit
-  forwarded_ip_header    = var.waf_forwarded_ip_header
-  fallback_behavior      = var.waf_fallback_behavior
-  habilitar_logging      = var.waf_logging_habilitado
-  retencion_logging_dias = var.waf_logging_retencion_dias
+  habilitar                = var.waf_habilitado
+  scope                    = var.waf_scope
+  region_global            = "us-east-1"
+  modo                     = var.waf_modo
+  modo_rate_limit          = var.waf_modo_rate_limit
+  waf_rate_limit_bloquea   = var.waf_rate_limit_bloquea
+  modo_common              = var.waf_modo_common
+  modo_bad_inputs          = var.waf_modo_bad_inputs
+  rate_limit               = var.waf_rate_limit
+  forwarded_ip_header      = var.waf_forwarded_ip_header
+  fallback_behavior        = var.waf_fallback_behavior
+  habilitar_logging_waf    = var.waf_logging_habilitado
+  retencion_logging_dias   = var.waf_logging_retencion_dias
+  logging_waf_skip_destroy = var.waf_logging_skip_destroy
 }
 
 output "waf" {

@@ -3,6 +3,7 @@ package http
 import (
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -28,6 +29,43 @@ type Router struct {
 	apiPrefix string
 	health    *HealthRegistry
 	metrics   *telemetry.Metrics
+}
+
+// Route describe una ruta registrada en el router bajo el prefijo de la API.
+type Route struct {
+	Method  string
+	Pattern string
+}
+
+// Routes devuelve una copia ordenada de las rutas registradas bajo el prefijo de la
+// API. No incluye `probeMux`, `/metrics` ni los probes heredados `/health` y `/ready`,
+// que el router resuelve fuera de la tabla de rutas.
+//
+// Es una superficie de auditoría: permite verificar que el compositor registra
+// exactamente el contrato publicado y que ninguna ruta nueva queda fuera de la
+// matriz de controles (cuotas, autenticación). No expone handlers.
+func (rt *Router) Routes() []Route {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+
+	rutas := make([]Route, 0, len(rt.routes)+len(rt.templates))
+	for patron, metodos := range rt.routes {
+		for metodo := range metodos {
+			rutas = append(rutas, Route{Method: metodo, Pattern: patron})
+		}
+	}
+	for _, plantilla := range rt.templates {
+		for metodo := range plantilla.methods {
+			rutas = append(rutas, Route{Method: metodo, Pattern: plantilla.template})
+		}
+	}
+	sort.Slice(rutas, func(i, j int) bool {
+		if rutas[i].Pattern != rutas[j].Pattern {
+			return rutas[i].Pattern < rutas[j].Pattern
+		}
+		return rutas[i].Method < rutas[j].Method
+	})
+	return rutas
 }
 
 // routeTemplate es una ruta registrada con al menos un parámetro `{nombre}`.

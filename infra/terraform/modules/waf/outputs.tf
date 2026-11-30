@@ -50,11 +50,15 @@ output "reglas" {
 output "logging" {
   description = "Estado del logging de WAF y su coste declarado"
   value = {
-    habilitado = var.habilitar_logging
-    destino    = var.habilitar_logging ? "CloudWatch Logs (aws-waf-logs-*)" : null
-    retencion  = var.habilitar_logging ? var.retencion_logging_dias : null
-    coste      = var.habilitar_logging ? "VARIABLE_NO_PRESUPUESTADO" : "0 (deshabilitado)"
-    redaccion  = var.habilitar_logging ? ["authorization"] : []
+    habilitado   = var.habilitar_logging_waf
+    destino      = var.habilitar_logging_waf ? "CloudWatch Logs (aws-waf-logs-*)" : null
+    retencion    = var.habilitar_logging_waf ? var.retencion_logging_dias : null
+    skip_destroy = var.habilitar_logging_waf ? var.logging_waf_skip_destroy : null
+    coste        = var.habilitar_logging_waf ? "VARIABLE_NO_PRESUPUESTADO" : "0 (deshabilitado)"
+    redaccion = var.habilitar_logging_waf ? {
+      cabeceras     = local.cabeceras_redactadas
+      query_strings = var.redactar_query_strings_waf
+    } : null
   }
 }
 

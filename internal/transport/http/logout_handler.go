@@ -35,6 +35,7 @@ func NewLogoutHandler(
 	service *appIdentity.LogoutService,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *LogoutHandler {
 	if logger == nil {
@@ -45,7 +46,10 @@ func NewLogoutHandler(
 	// autorizador de sesiones no hay comprobación de revocación. En cualquiera de los dos
 	// casos el endpoint responde 503 y nunca autoriza "sólo con la firma".
 	if service != nil && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.serve))
+		// La cuota se aplica DENTRO de la cadena autenticada: `LimitarPorUsuario` necesita
+		// el `sub` verificado. Sin Redis el limitador es nil y la cuota se omite (fail-open).
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "auth_logout", h.serve))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

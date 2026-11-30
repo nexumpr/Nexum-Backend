@@ -66,7 +66,7 @@ func e017HTTPHandlerConLogger(escritor appPrivacy.ConsentWriter, logger *slog.Lo
 			WithClock(func() time.Time { return e017HTTPAhora }).
 			WithIDGenerator(func() (string, error) { return e017HTTPID, nil })
 	}
-	return internalhttp.NewConsentsWriteHandler(servicio, e004TokensValidos(), newE004Sesiones(), logger)
+	return internalhttp.NewConsentsWriteHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, logger)
 }
 
 func e017HTTPHandler(escritor appPrivacy.ConsentWriter) *internalhttp.ConsentsWriteHandler {
@@ -287,7 +287,7 @@ func TestE017HTTPSesionRevocada(t *testing.T) {
 	servicio := appPrivacy.NewConsentsWriteService(escritor).
 		WithClock(func() time.Time { return e017HTTPAhora }).
 		WithIDGenerator(func() (string, error) { return e017HTTPID, nil })
-	handler := internalhttp.NewConsentsWriteHandler(servicio, e004TokensValidos(), sesiones, silencioso())
+	handler := internalhttp.NewConsentsWriteHandler(servicio, e004TokensValidos(), sesiones, nil, silencioso())
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, e017HTTPPeticion("jwt-valido", e017HTTPCuerpoValido()))

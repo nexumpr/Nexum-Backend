@@ -37,6 +37,7 @@ func NewConsentsWriteHandler(
 	service *appPrivacy.ConsentsWriteService,
 	tokens ports.TokenProvider,
 	sessions ports.SessionAuthorizer,
+	limitador LimitadorRuta,
 	logger *slog.Logger,
 ) *ConsentsWriteHandler {
 	if logger == nil {
@@ -44,7 +45,10 @@ func NewConsentsWriteHandler(
 	}
 	h := &ConsentsWriteHandler{service: service, logger: logger}
 	if service != nil && tokens != nil && sessions != nil {
-		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(http.HandlerFunc(h.serve))
+		// Cuota distribuida por usuario con la clase `consents`, dentro de la cadena
+		// autenticada: necesita el `sub` verificado.
+		interior := http.HandlerFunc(LimitarPorUsuario(limitador, "consents", h.serve))
+		h.protected = middleware.AuthenticateBearerWithSession(tokens, sessions)(interior)
 	}
 	return h
 }

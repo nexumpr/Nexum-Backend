@@ -17,7 +17,7 @@ import (
 // los sembrados viven en goals_queries_test.go (mismo paquete).
 
 func e038Handler(store appGoals.Store) http.Handler {
-	return internalhttp.NewGoalsListHandler(e038HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), silencioso())
+	return internalhttp.NewGoalsListHandler(e038HTTPServicio(store), e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 }
 
 func e038Peticion(query string) *http.Request {
@@ -174,7 +174,7 @@ func TestE038HTTPFiltroYFalloCerrado(t *testing.T) {
 	})
 	t.Run("sin clave de cursor", func(t *testing.T) {
 		servicio := appGoals.NewService(store).WithClock(func() time.Time { return e038HTTPAhora })
-		handler := internalhttp.NewGoalsListHandler(servicio, e004TokensValidos(), newE004Sesiones(), silencioso())
+		handler := internalhttp.NewGoalsListHandler(servicio, e004TokensValidos(), newE004Sesiones(), nil, silencioso())
 		recSinClave := httptest.NewRecorder()
 		handler.ServeHTTP(recSinClave, e038Peticion(""))
 		if recSinClave.Code != http.StatusServiceUnavailable {

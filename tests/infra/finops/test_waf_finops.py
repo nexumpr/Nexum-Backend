@@ -81,7 +81,7 @@ class CosteFijo(unittest.TestCase):
 class SinCostesOcultos(unittest.TestCase):
     def test_logging_deshabilitado_por_defecto(self) -> None:
         variables = _leer(VARS_WAF)
-        bloque = re.search(r'variable\s+"habilitar_logging"\s*\{(.*?)\n\}', variables, re.S)
+        bloque = re.search(r'variable\s+"habilitar_logging_waf"\s*\{(.*?)\n\}', variables, re.S)
         self.assertIsNotNone(bloque)
         self.assertRegex(bloque.group(1), r"default\s*=\s*false")
 
