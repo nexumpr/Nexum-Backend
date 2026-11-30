@@ -226,7 +226,12 @@ class TrabajosObligatorios(unittest.TestCase):
     def test_seguridad_sin_exclusiones_y_dependencias(self) -> None:
         self.assertIn("go mod verify", self.bloque)
         self.assertIn("go list -m all", self.bloque)
-        self.assertNotIn("-exclude", self.bloque)
+        # Sin exclusiones arbitrarias: solo se admite excluir los fixtures de
+        # Semgrep, que se evaluan por separado en las pruebas negativas.
+        resto = self.bloque.replace("--exclude herramientas/semgrep/fixtures-python", "").replace(
+            "--exclude herramientas/semgrep/fixtures", ""
+        )
+        self.assertNotIn("-exclude", resto)
         self.assertNotIn("-nosec", self.bloque)
 
     def test_secretos_bloquean_el_job(self) -> None:
@@ -415,14 +420,52 @@ class SastSemgrep(unittest.TestCase):
                 "nexum-hash-debil-md5",
                 "nexum-hash-debil-sha1",
                 "nexum-http-cliente-sin-timeout",
+                "nexum-python-subprocess-shell",
+                "nexum-python-eval-exec",
+                "nexum-python-yaml-loader-inseguro",
+                "nexum-python-requests-sin-timeout",
             },
         )
 
-    def test_reglas_son_bloqueantes_y_para_go(self) -> None:
+    def test_reglas_son_bloqueantes_y_del_lenguaje_declarado(self) -> None:
         for regla in self.reglas["rules"]:
             self.assertEqual(regla["severity"], "ERROR", regla["id"])
-            self.assertEqual(regla["languages"], ["go"], regla["id"])
+            self.assertIn(regla["languages"], (["go"], ["python"]), regla["id"])
             self.assertTrue(regla.get("message"), regla["id"])
+
+    def test_reglas_python_minimas(self) -> None:
+        reglas = {regla["id"]: regla for regla in self.reglas["rules"]}
+        for identificador in (
+            "nexum-python-subprocess-shell",
+            "nexum-python-eval-exec",
+            "nexum-python-yaml-loader-inseguro",
+            "nexum-python-requests-sin-timeout",
+        ):
+            self.assertIn(identificador, reglas)
+            self.assertEqual(reglas[identificador]["languages"], ["python"], identificador)
+            self.assertEqual(reglas[identificador]["severity"], "ERROR", identificador)
+
+    def test_fixture_negativo_python_existe_y_es_inseguro(self) -> None:
+        fixture = RAIZ / "herramientas" / "semgrep" / "fixtures-python" / "inseguro.py"
+        self.assertTrue(fixture.is_file())
+        contenido = _leer(fixture)
+        self.assertIn("shell=True", contenido)
+        self.assertIn("eval(", contenido)
+        self.assertIn("exec(", contenido)
+        self.assertIn("yaml.load(", contenido)
+        self.assertIn("requests.get(", contenido)
+        self.assertNotIn("infra/terraform", fixture.as_posix())
+
+    def test_semgrepignore_no_excluye_los_fixtures_de_semgrep(self) -> None:
+        ignore = _leer(RAIZ / ".semgrepignore")
+        self.assertIn("tests/fixtures/", ignore)
+        # Defecto H09-1: Semgrep aplica .semgrepignore incluso cuando la ruta se
+        # pasa explicitamente por CLI (si es un directorio). Un fixture excluido
+        # aqui nunca llega a la prueba negativa; cada escaneo principal lo omite
+        # con --exclude en su propia invocacion.
+        self.assertNotIn("herramientas/semgrep/fixtures", ignore)
+        self.assertIn("--exclude herramientas/semgrep/fixtures", self.texto)
+        self.assertIn("--exclude herramientas/semgrep/fixtures-python", self.texto)
 
     def test_fixture_negativo_existe_y_es_inseguro(self) -> None:
         contenido = _leer(SEMGREP_FIXTURE)
@@ -442,6 +485,28 @@ class SastSemgrep(unittest.TestCase):
     def test_prueba_negativa_ejecutada(self) -> None:
         self.assertIn("verificar_fixture_semgrep.py", self.texto)
         self.assertIn("herramientas/semgrep/fixtures/inseguro", self.texto)
+        self.assertIn("herramientas/semgrep/fixtures-python", self.texto)
+        self.assertIn("--lenguaje python", self.texto)
+
+    def test_el_escaneo_python_no_alcanza_su_fixture(self) -> None:
+        bloque = self.texto.split("jobs:", 1)[1]
+        inicio = bloque.index("Semgrep SAST sobre herramientas Python")
+        tramo = bloque[inicio : bloque.index("Publicar hallazgos SAST")]
+        self.assertIn("herramientas ml sdd/03-endpoints/herramientas", tramo)
+        # Los unicos destinos del escaneo son las rutas de codigo; un fixture no
+        # puede entrar como objetivo. La ruta del fixture solo puede aparecer
+        # como argumento de --exclude (ver H09: fixtures-python se excluye del
+        # escaneo principal y se evalua en su propia prueba negativa).
+        objetivos = [
+            linea.strip().rstrip("\\").strip()
+            for linea in tramo.splitlines()
+            if linea.strip().startswith("herramientas ")
+        ]
+        self.assertIn("herramientas ml sdd/03-endpoints/herramientas", objetivos)
+        for linea in tramo.splitlines():
+            if "herramientas/semgrep/fixtures" in linea:
+                self.assertIn("--exclude", linea, linea)
+        self.assertIn("len(escaneados) < 20", tramo)
 
 
 class IntegracionYFuzzing(unittest.TestCase):

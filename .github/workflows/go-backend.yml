@@ -195,6 +195,30 @@ jobs:
             ./tests/fixtures/security/gosecinseguro > gosec-fixture.txt 2>&1 || RC=$?
           python3 herramientas/verificar_fixture_gosec.py gosec-fixture.txt "$RC"
 
+      - name: Cadena de suministro de workflows (SHA40 y permisos)
+        run: python3 herramientas/verificar_cadena_suministro_ci.py --json > cadena-suministro-ci.json
+
+      - name: Dependencias Python fijadas (requirements-ci)
+        run: python3 herramientas/verificar_dependencias_python.py --json > dependencias-python.json
+
+      - name: pip-audit de dependencias Python (falla cerrado)
+        run: |
+          python3 -m pip install --disable-pip-version-check -r herramientas/requirements-ci.txt
+          python3 -m pip_audit -r herramientas/requirements-ci.txt --strict \
+            --progress-spinner off --format json --output pip-audit.json
+
+      - name: Publicar auditoria de cadena de suministro
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cadena-suministro-ci-${{ github.sha }}
+          path: |
+            cadena-suministro-ci.json
+            dependencias-python.json
+            pip-audit.json
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Publicar inventario de dependencias
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -425,13 +449,16 @@ jobs:
 
   cadena-suministro:
     name: SBOM de dependencias
-    needs: detectar
+    needs:
+      - detectar
+      - calidad
     if: ${{ !cancelled() && (needs.detectar.result != 'success' || needs.detectar.outputs.go == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Atestacion SLSA del SBOM. Permisos acotados a este job.
+    # Atestacion SLSA del SBOM y descarga del binario del propio run. Permisos acotados.
     permissions:
       contents: read
+      actions: read
       id-token: write
       attestations: write
     steps:
@@ -450,6 +477,28 @@ jobs:
         run: |
           go run github.com/anchore/syft/cmd/syft@v1.57.0 \
             dir:. -o spdx-json=sbom.spdx.json -q
+
+      - name: Descargar binario del job de calidad
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: binario-${{ github.sha }}
+          path: binario
+
+      - name: Vincular el SBOM al digest del binario
+        run: |
+          set -euo pipefail
+          test -f binario/nexum-backend-linux-arm64
+          test -f binario/binario.sha256
+          DIGEST="$(sha256sum binario/nexum-backend-linux-arm64 | cut -d' ' -f1)"
+          DECLARADO="$(cut -d' ' -f1 binario/binario.sha256)"
+          if [ "$DIGEST" != "$DECLARADO" ]; then
+            echo "::error::El binario descargado no coincide con binario.sha256"
+            exit 1
+          fi
+          python3 herramientas/vincular_sbom_binario.py sbom.spdx.json \
+            --sha256 "$DIGEST" --version "${{ github.sha }}" --salida sbom.spdx.json
+          python3 herramientas/vincular_sbom_binario.py sbom.spdx.json \
+            --sha256 "$DIGEST" --verificar
 
       - name: Publicar SBOM como artefacto
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -483,6 +532,7 @@ jobs:
         run: |
           semgrep --config herramientas/semgrep/nexum.yml \
             --metrics=off --disable-version-check \
+            --exclude herramientas/semgrep/fixtures \
             --severity ERROR --error \
             --json --output semgrep.json \
             cmd internal pkg tests/unit tests/security tests/integration
@@ -497,12 +547,34 @@ jobs:
               raise SystemExit("el escaneo SAST no alcanzo archivos: falla cerrado")
           PY
 
+      - name: Semgrep SAST sobre herramientas Python (hallazgos bloqueantes)
+        run: |
+          semgrep --config herramientas/semgrep/nexum.yml \
+            --metrics=off --disable-version-check \
+            --exclude herramientas/semgrep/fixtures \
+            --exclude herramientas/semgrep/fixtures-python \
+            --severity ERROR --error \
+            --json --output semgrep-python.json \
+            herramientas ml sdd/03-endpoints/herramientas
+          python3 - <<'PY'
+          import json
+
+          with open("semgrep-python.json", encoding="utf-8") as manejador:
+              datos = json.load(manejador)
+          escaneados = datos.get("paths", {}).get("scanned", [])
+          print(f"archivos Python escaneados por Semgrep: {len(escaneados)}")
+          if len(escaneados) < 20:
+              raise SystemExit("el escaneo SAST Python no alcanzo archivos: falla cerrado")
+          PY
+
       - name: Publicar hallazgos SAST
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: semgrep-${{ github.sha }}
-          path: semgrep.json
+          path: |
+            semgrep.json
+            semgrep-python.json
           retention-days: 7
           if-no-files-found: error
 
@@ -514,7 +586,17 @@ jobs:
             --severity ERROR --error \
             --json --output "$RUNNER_TEMP/semgrep-fixture.json" \
             herramientas/semgrep/fixtures/inseguro || rc=$?
-          python3 herramientas/verificar_fixture_semgrep.py "$RUNNER_TEMP/semgrep-fixture.json" "$rc"
+          python3 herramientas/verificar_fixture_semgrep.py "$RUNNER_TEMP/semgrep-fixture.json" "$rc" --lenguaje go
+
+      - name: Semgrep detecta el fixture Python inseguro (prueba negativa)
+        run: |
+          rc=0
+          semgrep --config herramientas/semgrep/nexum.yml \
+            --metrics=off --disable-version-check \
+            --severity ERROR --error \
+            --json --output "$RUNNER_TEMP/semgrep-fixture-python.json" \
+            herramientas/semgrep/fixtures-python || rc=$?
+          python3 herramientas/verificar_fixture_semgrep.py "$RUNNER_TEMP/semgrep-fixture-python.json" "$rc" --lenguaje python
 
   integracion:
     name: Integracion HTTP y concurrencia

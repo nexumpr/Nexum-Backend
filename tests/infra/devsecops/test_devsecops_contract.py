@@ -39,7 +39,12 @@ class ControlesEnCI(unittest.TestCase):
         for herramienta in ("gosec@v2.30.0", "govulncheck@v1.9.0", "staticcheck@v0.8.2"):
             self.assertIn(herramienta, self.texto)
         self.assertIn("gosec@v2.30.0 -quiet ./cmd/... ./internal/... ./pkg/...", self.texto)
-        self.assertNotIn("-exclude", self.texto)
+        # Sin exclusiones arbitrarias: solo se admite excluir los fixtures de
+        # Semgrep, que se evaluan por separado en las pruebas negativas.
+        resto = self.texto.replace("--exclude herramientas/semgrep/fixtures-python", "").replace(
+            "--exclude herramientas/semgrep/fixtures", ""
+        )
+        self.assertNotIn("-exclude", resto)
         self.assertNotIn("-nosec", self.texto)
 
     def test_prueba_negativa_de_gosec(self) -> None:
