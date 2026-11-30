@@ -15,6 +15,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "herramientas"))
 
 import preparar_release_h09 as rel  # noqa: E402
+import vincular_sbom_binario as sbom_binario  # noqa: E402
 
 SHA = "a" * 40
 OTRO_SHA = "b" * 40
@@ -61,7 +62,14 @@ def _fixture(
             "binario.sha256": f"{digest}  dist/nexum-backend-linux-arm64\n".encode(),
         },
     )
-    sbom_datos = sbom if sbom is not None else {"spdxVersion": "SPDX-2.3", "name": "nexum", "packages": []}
+    sbom_datos = (
+        sbom
+        if sbom is not None
+        else sbom_binario.vincular(
+            {"spdxVersion": "SPDX-2.3", "name": "nexum", "packages": []},
+            hashlib.sha256(binario).hexdigest(),
+        )
+    )
     sbom_zip = _zip(carpeta, "sbom.zip", {"sbom.spdx.json": json.dumps(sbom_datos).encode()})
 
     run = {
@@ -207,6 +215,21 @@ class Rechazos(unittest.TestCase):
         with self.assertRaises(rel.ErrorRelease) as ctx:
             self._preparar(carpeta, sbom={"spdxVersion": "1.0", "name": "x", "packages": []})
         self.assertIn("SBOM_VERSION_NO_SPDX_2", str(ctx.exception))
+
+    def test_sbom_sin_vinculo_binario(self) -> None:
+        carpeta = Path(tempfile.mkdtemp(prefix="h09-rel-"))
+        with self.assertRaises(rel.ErrorRelease) as ctx:
+            self._preparar(carpeta, sbom={"spdxVersion": "SPDX-2.3", "name": "nexum", "packages": []})
+        self.assertIn("SBOM_SIN_VINCULO_BINARIO", str(ctx.exception))
+
+    def test_sbom_con_digest_de_otro_binario(self) -> None:
+        carpeta = Path(tempfile.mkdtemp(prefix="h09-rel-"))
+        sbom_ajeno = sbom_binario.vincular(
+            {"spdxVersion": "SPDX-2.3", "name": "nexum", "packages": []}, "0" * 64
+        )
+        with self.assertRaises(rel.ErrorRelease) as ctx:
+            self._preparar(carpeta, sbom=sbom_ajeno)
+        self.assertIn("SBOM_SIN_VINCULO_BINARIO", str(ctx.exception))
 
     def test_artefacto_expirado(self) -> None:
         carpeta = Path(tempfile.mkdtemp(prefix="h09-rel-"))

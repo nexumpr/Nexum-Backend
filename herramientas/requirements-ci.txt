@@ -1,0 +1,9 @@
+# Dependencias Python de las herramientas de validacion y del CI (H09-1).
+#
+# Versiones EXACTAS: `herramientas/verificar_dependencias_python.py` falla si
+# aparece un rango (>=, ~=), un comodin, una URL, un extra, un marcador de entorno,
+# una opcion de pip o una dependencia duplicada. El job `seguridad` instala este
+# archivo y ejecuta `pip-audit` con `--strict`, que falla cerrado ante
+# vulnerabilidades conocidas o ante un fallo de resolucion de dependencias.
+pyyaml==6.0.2
+pip-audit==2.10.1
