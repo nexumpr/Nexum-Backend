@@ -6,9 +6,9 @@
 #   - Go: cmd internal pkg tests/unit tests/security tests/integration
 #   - Python: herramientas ml sdd/03-endpoints/herramientas
 #
-# Los fixtures de herramientas/semgrep/fixtures se analizan aparte en el paso
-# negativo del job `sast-semgrep`, que exige que todas las reglas de cada lenguaje
-# detecten su patron. Una ruta pasada explicitamente por CLI no queda excluida por
-# este archivo, por lo que el paso negativo sigue viendo solo su fixture.
+# Los fixtures de Semgrep NO se excluyen aqui. Defecto H09-1: Semgrep 1.184.0
+# aplica este archivo incluso cuando la ruta se pasa explicitamente por CLI (si es
+# un directorio), por lo que un fixture excluido aqui nunca llega a la prueba
+# negativa. Cada escaneo principal omite su propio fixture con `--exclude` en su
+# invocacion, y el paso negativo lo analiza directamente.
 tests/fixtures/
-herramientas/semgrep/fixtures/

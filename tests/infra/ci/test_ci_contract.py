@@ -441,7 +441,7 @@ class SastSemgrep(unittest.TestCase):
             self.assertEqual(reglas[identificador]["severity"], "ERROR", identificador)
 
     def test_fixture_negativo_python_existe_y_es_inseguro(self) -> None:
-        fixture = RAIZ / "herramientas" / "semgrep" / "fixtures" / "inseguro-python" / "inseguro.py"
+        fixture = RAIZ / "herramientas" / "semgrep" / "fixtures-python" / "inseguro.py"
         self.assertTrue(fixture.is_file())
         contenido = _leer(fixture)
         self.assertIn("shell=True", contenido)
@@ -451,10 +451,16 @@ class SastSemgrep(unittest.TestCase):
         self.assertIn("requests.get(", contenido)
         self.assertNotIn("infra/terraform", fixture.as_posix())
 
-    def test_semgrepignore_excluye_los_fixtures_del_escaneo_principal(self) -> None:
+    def test_semgrepignore_no_excluye_los_fixtures_de_semgrep(self) -> None:
         ignore = _leer(RAIZ / ".semgrepignore")
-        for ruta in ("tests/fixtures/", "herramientas/semgrep/fixtures/"):
-            self.assertIn(ruta, ignore)
+        self.assertIn("tests/fixtures/", ignore)
+        # Defecto H09-1: Semgrep aplica .semgrepignore incluso cuando la ruta se
+        # pasa explicitamente por CLI (si es un directorio). Un fixture excluido
+        # aqui nunca llega a la prueba negativa; cada escaneo principal lo omite
+        # con --exclude en su propia invocacion.
+        self.assertNotIn("herramientas/semgrep/fixtures", ignore)
+        self.assertIn("--exclude herramientas/semgrep/fixtures", self.texto)
+        self.assertIn("--exclude herramientas/semgrep/fixtures-python", self.texto)
 
     def test_fixture_negativo_existe_y_es_inseguro(self) -> None:
         contenido = _leer(SEMGREP_FIXTURE)
@@ -474,7 +480,7 @@ class SastSemgrep(unittest.TestCase):
     def test_prueba_negativa_ejecutada(self) -> None:
         self.assertIn("verificar_fixture_semgrep.py", self.texto)
         self.assertIn("herramientas/semgrep/fixtures/inseguro", self.texto)
-        self.assertIn("herramientas/semgrep/fixtures/inseguro-python", self.texto)
+        self.assertIn("herramientas/semgrep/fixtures-python", self.texto)
         self.assertIn("--lenguaje python", self.texto)
 
     def test_el_escaneo_python_no_alcanza_su_fixture(self) -> None:

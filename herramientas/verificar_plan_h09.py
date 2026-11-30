@@ -94,6 +94,350 @@ ENTORNO_PROHIBIDO = ("TF_VAR_", "TF_CLI_ARGS", "TF_WORKSPACE", "TF_DATA_DIR")
 
 
 # ---------------------------------------------------------------------------
+# Credenciales Redis: validacion semantica (H09-1)
+# ---------------------------------------------------------------------------
+# El contrato anterior contaba comillas con una regex: un comentario con una
+# cadena entrecomillada, una coma final o una cadena vacia alteraban el conteo.
+# Aqui se parsea la lista HCL de verdad y se compara su huella SHA-256 sin
+# imprimir jamas el valor. La huella es reproducible:
+#   sha256(json.dumps(lista, ensure_ascii=False, separators=(",", ":")))
+PATRON_SHA256_CREDENCIALES = re.compile(r"^[0-9a-f]{64}$")
+ASIGNACION_LISTA = re.compile(r"^[ \t]*redis_passwords_aplicacion[ \t]*=[ \t]*\[", re.MULTILINE)
+ASIGNACION_SINGULAR = re.compile(
+    r'^[ \t]*redis_password_aplicacion[ \t]*=[ \t]*(?P<valor>"(?:[^"\\\n]|\\.)*")'
+    r"[ \t]*(?:#.*)?$",
+    re.MULTILINE,
+)
+NOMBRE_VARIABLE_CREDENCIAL = re.compile(
+    r"^[ \t]*(?P<nombre>redis_passwords?_aplicacion)[ \t]*=", re.MULTILINE
+)
+MAXIMO_CREDENCIALES = 2
+
+
+class ErrorCredenciales(ValueError):
+    """Lista de credenciales con sintaxis o contenido invalido."""
+
+
+class Credenciales:
+    """Valores efectivos sin exponerlos: solo cantidad y huella SHA-256."""
+
+    __slots__ = ("valores",)
+
+    def __init__(self, valores: tuple[str, ...]) -> None:
+        self.valores = tuple(valores)
+
+    @property
+    def cantidad(self) -> int:
+        return len(self.valores)
+
+    @property
+    def sha256(self) -> str:
+        return huella_credenciales(self.valores)
+
+    def __eq__(self, otro: object) -> bool:
+        return isinstance(otro, Credenciales) and self.valores == otro.valores
+
+    def __repr__(self) -> str:  # nunca imprime valores
+        return f"Credenciales(cantidad={self.cantidad})"
+
+
+def huella_credenciales(valores: tuple[str, ...] | list[str]) -> str:
+    """SHA-256 de la lista canonica, en el orden declarado."""
+    canonico = json.dumps(list(valores), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonico.encode("utf-8")).hexdigest()
+
+
+def huella_conjunto(valores: tuple[str, ...] | list[str]) -> str:
+    """SHA-256 del conjunto ordenado: misma huella si solo cambia el orden."""
+    canonico = json.dumps(sorted(valores), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonico.encode("utf-8")).hexdigest()
+
+
+def _saltar_espacios_y_comentarios(texto: str, indice: int) -> int:
+    total = len(texto)
+    while indice < total:
+        caracter = texto[indice]
+        if caracter in " \t\r\n":
+            indice += 1
+            continue
+        if caracter == "#" or texto.startswith("//", indice):
+            fin = texto.find("\n", indice)
+            indice = total if fin < 0 else fin + 1
+            continue
+        if texto.startswith("/*", indice):
+            fin = texto.find("*/", indice + 2)
+            if fin < 0:
+                raise ErrorCredenciales("CREDENCIALES_SINTAXIS: comentario /* sin cerrar")
+            indice = fin + 2
+            continue
+        break
+    return indice
+
+
+def _decodificar_cadena(texto: str, indice: int) -> tuple[str, int]:
+    """Lee una cadena HCL entrecomillada. Rechaza interpolaciones."""
+    total = len(texto)
+    if indice >= total or texto[indice] != '"':
+        raise ErrorCredenciales("CREDENCIALES_SINTAXIS: se esperaba una cadena entrecomillada")
+    indice += 1
+    salida: list[str] = []
+    escapes = {
+        '"': '"',
+        "\\": "\\",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "b": "\b",
+        "f": "\f",
+        "/": "/",
+    }
+    while indice < total:
+        caracter = texto[indice]
+        if caracter == '"':
+            return "".join(salida), indice + 1
+        if caracter == "\n":
+            raise ErrorCredenciales("CREDENCIALES_SINTAXIS: cadena sin cerrar antes de fin de linea")
+        if caracter == "\\":
+            indice += 1
+            if indice >= total:
+                raise ErrorCredenciales("CREDENCIALES_SINTAXIS: escape incompleto")
+            escape = texto[indice]
+            if escape in escapes:
+                salida.append(escapes[escape])
+                indice += 1
+                continue
+            if escape in ("u", "U"):
+                ancho = 4 if escape == "u" else 8
+                bruto = texto[indice + 1 : indice + 1 + ancho]
+                if len(bruto) != ancho or not re.fullmatch(r"[0-9a-fA-F]+", bruto):
+                    raise ErrorCredenciales("CREDENCIALES_SINTAXIS: escape unicode invalido")
+                salida.append(chr(int(bruto, 16)))
+                indice += 1 + ancho
+                continue
+            raise ErrorCredenciales(f"CREDENCIALES_SINTAXIS: escape no soportado \\{escape}")
+        if caracter in ("$", "%") and texto.startswith(caracter + "{", indice):
+            raise ErrorCredenciales(
+                "CREDENCIALES_SINTAXIS: interpolacion no permitida en una credencial"
+            )
+        salida.append(caracter)
+        indice += 1
+    raise ErrorCredenciales("CREDENCIALES_SINTAXIS: cadena sin cerrar")
+
+
+def _parsear_lista(texto: str, indice_corchete: int) -> tuple[tuple[str, ...], int]:
+    """Parsea `[ ... ]` de forma estructural y devuelve (valores, indice tras `]`)."""
+    total = len(texto)
+    indice = indice_corchete + 1
+    valores: list[str] = []
+    esperando_valor = True
+    while True:
+        indice = _saltar_espacios_y_comentarios(texto, indice)
+        if indice >= total:
+            raise ErrorCredenciales("CREDENCIALES_SINTAXIS: lista sin cerrar")
+        caracter = texto[indice]
+        if caracter == "]":
+            if esperando_valor and valores:
+                # coma final antes de ]: permitida
+                pass
+            return tuple(valores), indice + 1
+        if caracter == ",":
+            raise ErrorCredenciales("CREDENCIALES_SINTAXIS: coma inesperada (elemento vacio)")
+        if not esperando_valor:
+            raise ErrorCredenciales("CREDENCIALES_SINTAXIS: falta la coma entre elementos")
+        valor, indice = _decodificar_cadena(texto, indice)
+        valores.append(valor)
+        indice = _saltar_espacios_y_comentarios(texto, indice)
+        if indice >= total:
+            raise ErrorCredenciales("CREDENCIALES_SINTAXIS: lista sin cerrar")
+        if texto[indice] == ",":
+            indice += 1
+            esperando_valor = True
+            continue
+        if texto[indice] == "]":
+            return tuple(valores), indice + 1
+        raise ErrorCredenciales(
+            "CREDENCIALES_SINTAXIS: se esperaba ',' o ']' tras un elemento"
+        )
+
+
+def _validar_valores(valores: tuple[str, ...], origen: str) -> list[str]:
+    problemas: list[str] = []
+    if any(not isinstance(valor, str) for valor in valores):
+        return [f"CREDENCIALES_TIPO_INVALIDO {origen}: se exigen cadenas"]
+    if any(valor == "" for valor in valores):
+        problemas.append(f"CREDENCIALES_VACIAS {origen}: ningun elemento puede ser cadena vacia")
+    if len(set(valores)) != len(valores):
+        problemas.append(
+            f"CREDENCIALES_DUPLICADAS {origen}: {len(valores)} elementos con valores repetidos"
+        )
+    if len(valores) > MAXIMO_CREDENCIALES:
+        problemas.append(
+            f"CREDENCIALES_LISTA_INVALIDA {origen}: {len(valores)} credenciales; "
+            f"ElastiCache admite como maximo {MAXIMO_CREDENCIALES}"
+        )
+    return problemas
+
+
+def credenciales_de_texto(texto: str, origen: str) -> tuple[str | None, tuple[str, ...] | None, list[str]]:
+    """Extrae el singular y la lista de un tfvars sin contar comillas.
+
+    Devuelve (singular, lista, problemas). `singular` es None si la variable no
+    aparece y "" si aparece vacia. `lista` es None si no aparece y () si es `[]`.
+    """
+    problemas: list[str] = []
+    asignaciones = NOMBRE_VARIABLE_CREDENCIAL.findall(texto)
+    if len([n for n in asignaciones if n == "redis_passwords_aplicacion"]) > 1:
+        problemas.append(f"CREDENCIALES_DUPLICADAS {origen}: redis_passwords_aplicacion declarada mas de una vez")
+    if len([n for n in asignaciones if n == "redis_password_aplicacion"]) > 1:
+        problemas.append(f"CREDENCIALES_DUPLICADAS {origen}: redis_password_aplicacion declarada mas de una vez")
+
+    singular: str | None = None
+    coincidencias_singular = list(ASIGNACION_SINGULAR.finditer(texto))
+    if coincidencias_singular:
+        try:
+            singular = _decodificar_cadena(coincidencias_singular[0].group("valor"), 0)[0]
+        except ErrorCredenciales as exc:
+            problemas.append(f"{exc} ({origen}: redis_password_aplicacion)")
+        if singular is not None and len(singular) > 0 and singular.strip() == "":
+            problemas.append(f"CREDENCIALES_VACIAS {origen}: redis_password_aplicacion solo contiene espacios")
+    elif any(n == "redis_password_aplicacion" for n in asignaciones):
+        problemas.append(
+            f"CREDENCIALES_SINTAXIS {origen}: redis_password_aplicacion no es una cadena entrecomillada simple"
+        )
+
+    lista: tuple[str, ...] | None = None
+    coincidencias_lista = list(ASIGNACION_LISTA.finditer(texto))
+    if coincidencias_lista:
+        indice_corchete = coincidencias_lista[0].end() - 1
+        try:
+            valores, fin = _parsear_lista(texto, indice_corchete)
+        except ErrorCredenciales as exc:
+            problemas.append(f"{exc} ({origen}: redis_passwords_aplicacion)")
+            valores, fin = (), indice_corchete
+        else:
+            problemas.extend(_validar_valores(valores, origen))
+        # Tras `]` solo se admite fin de linea o comentario.
+        resto = texto[fin:]
+        primera_linea = resto.split("\n", 1)[0].strip()
+        if primera_linea and not primera_linea.startswith(("#", "//")):
+            problemas.append(
+                f"CREDENCIALES_SINTAXIS {origen}: contenido inesperado tras la lista de credenciales"
+            )
+        lista = valores
+    elif any(n == "redis_passwords_aplicacion" for n in asignaciones):
+        problemas.append(
+            f"CREDENCIALES_SINTAXIS {origen}: redis_passwords_aplicacion debe ser una lista HCL"
+        )
+
+    if lista is not None:
+        if len(set(lista)) != len(lista):
+            pass  # ya reportado por _validar_valores
+        if any(valor == "" for valor in lista):
+            pass  # ya reportado
+
+    return singular, lista, problemas
+
+
+def credenciales_de_contexto(var_files: list[Path]) -> tuple[Credenciales | None, list[str]]:
+    """Credenciales efectivas segun el contrato de `fase-base` + `release`."""
+    if len(var_files) != 2:
+        return None, []
+    base, release = var_files
+    try:
+        singular_base, _, problemas_base = credenciales_de_texto(_leer(base), base.name)
+        _, lista_release, problemas_release = credenciales_de_texto(_leer(release), release.name)
+    except OSError as exc:
+        return None, [f"CREDENCIALES_ILEGIBLES: {exc}"]
+    problemas = problemas_base + problemas_release
+
+    if lista_release is not None and len(lista_release) > 0:
+        if singular_base:
+            if singular_base not in lista_release:
+                problemas.append(
+                    "CREDENCIALES_SINGULAR_FUERA_DE_LISTA: redis_password_aplicacion no figura "
+                    "en redis_passwords_aplicacion; la precondicion de Terraform fallaria"
+                )
+        return Credenciales(lista_release), problemas
+    if lista_release == ():
+        if singular_base:
+            return Credenciales((singular_base,)), problemas
+        problemas.append(
+            "CREDENCIALES_AUSENTES: la lista esta vacia y no hay redis_password_aplicacion"
+        )
+        return None, problemas
+    if singular_base:
+        return Credenciales((singular_base,)), problemas
+    if singular_base == "":
+        problemas.append(
+            "BASE_SINGULAR_VACIO_SIN_LISTA: la base vacio redis_password_aplicacion "
+            "y el release no declara redis_passwords_aplicacion"
+        )
+    return None, problemas
+
+
+def credenciales_del_plan(plan: object) -> tuple[Credenciales | None, list[str]]:
+    """Credenciales efectivas declaradas en `terraform show -json` (variables)."""
+    if not isinstance(plan, dict):
+        return None, ["PLAN_VARIABLES_MALFORMADAS: el plan no es un objeto"]
+    variables = plan.get("variables")
+    if variables is None:
+        return None, []
+    if not isinstance(variables, dict):
+        return None, ["PLAN_VARIABLES_MALFORMADAS: 'variables' no es un objeto"]
+
+    _ENTRADA_INVALIDA = object()
+
+    def _valor(nombre: str) -> tuple[bool, object]:
+        entrada = variables.get(nombre)
+        if entrada is None:
+            return False, None
+        if not isinstance(entrada, dict) or "value" not in entrada:
+            return True, _ENTRADA_INVALIDA
+        return True, entrada.get("value")
+
+    problemas: list[str] = []
+
+    presente_singular, valor_singular = _valor("redis_password_aplicacion")
+    presente_lista, valor_lista = _valor("redis_passwords_aplicacion")
+
+    singular: str | None = None
+    if presente_singular:
+        if valor_singular is _ENTRADA_INVALIDA or not isinstance(valor_singular, str):
+            problemas.append("PLAN_CREDENCIALES_TIPO_INVALIDO: redis_password_aplicacion no es cadena")
+        else:
+            singular = valor_singular
+            if singular.strip() == "" and singular != "":
+                problemas.append("CREDENCIALES_VACIAS plan: redis_password_aplicacion solo contiene espacios")
+
+    lista: tuple[str, ...] = ()
+    if presente_lista:
+        if valor_lista is _ENTRADA_INVALIDA or not isinstance(valor_lista, list):
+            problemas.append("PLAN_CREDENCIALES_TIPO_INVALIDO: redis_passwords_aplicacion no es lista")
+        elif not all(isinstance(elemento, str) for elemento in valor_lista):
+            problemas.append("PLAN_CREDENCIALES_TIPO_INVALIDO: la lista contiene elementos no cadena")
+        else:
+            lista = tuple(valor_lista)
+            problemas.extend(_validar_valores(lista, "plan"))
+
+    if lista:
+        if singular:
+            problemas.append(
+                "CREDENCIALES_AMBIGUAS plan: se declaran redis_password_aplicacion y "
+                "redis_passwords_aplicacion a la vez"
+            )
+            if singular not in lista:
+                problemas.append(
+                    "CREDENCIALES_SINGULAR_FUERA_DE_LISTA plan: la singular no figura en la lista"
+                )
+        return Credenciales(lista), problemas
+    if singular:
+        return Credenciales((singular,)), problemas
+    if presente_singular or presente_lista:
+        problemas.append("CREDENCIALES_AUSENTES plan: no hay ninguna credencial efectiva")
+    return None, problemas
+
+
+# ---------------------------------------------------------------------------
 # Contexto
 # ---------------------------------------------------------------------------
 def _leer(ruta: Path) -> str:
@@ -105,6 +449,7 @@ def verificar_contexto(
     *,
     env_dir: Path | None = None,
     region_esperada: str | None = None,
+    credenciales_sha256_esperado: str | None = None,
 ) -> list[str]:
     """Valida el contexto efectivo. Sin banderas que desactiven las protecciones."""
     errores: list[str] = []
@@ -145,30 +490,26 @@ def verificar_contexto(
         if nombre != "desplegar_aplicacion" and re.search(rf"^\s*{nombre}\s*=", texto_release, re.MULTILINE):
             errores.append(f"RELEASE_REDEFINE_{nombre.upper()}: el release no debe repetir variables de la base")
 
-    # Fase D: si la base vacia el singular, la lista del release es obligatoria.
-    # Esto NO relaja la prohibicion de redefinir la base: el release sigue sin
-    # poder declarar `redis_password_aplicacion`; solo aporta la lista.
-    singular_vacio = bool(
-        re.search(r'^\s*redis_password_aplicacion\s*=\s*""\s*$', texto_base, re.MULTILINE)
-    )
-    if singular_vacio:
-        m = re.search(
-            r"^\s*redis_passwords_aplicacion\s*=\s*\[(.*?)\]\s*$",
-            texto_release,
-            re.MULTILINE | re.DOTALL,
-        )
-        if not m:
+    # Semantica de credenciales: parser HCL real (no conteo de comillas), sin
+    # elementos vacios, sin duplicados, maximo 2, singular contenido en la lista
+    # y huella SHA-256 comparada cuando el Gate la aporta. Nunca se imprime el valor.
+    credenciales, problemas_credenciales = credenciales_de_contexto([base, release])
+    errores.extend(problemas_credenciales)
+    if credenciales_sha256_esperado:
+        esperado = credenciales_sha256_esperado.strip().lower()
+        if not PATRON_SHA256_CREDENCIALES.fullmatch(esperado):
             errores.append(
-                "BASE_SINGULAR_VACIO_SIN_LISTA: la base vacio redis_password_aplicacion "
-                "y el release no declara redis_passwords_aplicacion"
+                "CREDENCIALES_SHA_INVALIDO: --credenciales-sha256 exige 64 hexadecimales"
             )
-        else:
-            items = re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))
-            if not 1 <= len(items) <= 2:
-                errores.append(
-                    f"BASE_SINGULAR_VACIO_LISTA_INVALIDA: {len(items)} credencial(es); "
-                    "se exigen 1 o 2 (limite de ElastiCache)"
-                )
+        elif credenciales is None:
+            errores.append(
+                "CREDENCIALES_SHA_SIN_LISTA: se aporto una huella y el contexto no declara credenciales"
+            )
+        elif credenciales.sha256 != esperado:
+            errores.append(
+                "CREDENCIALES_SHA_DISTINTO: la huella de la lista no coincide con la autorizada "
+                f"(declaradas {credenciales.cantidad})"
+            )
 
     # Entorno: TF_VAR_*, TF_CLI_ARGS* y workspace alteran el plan efectivo.
     for clave in os.environ:
@@ -429,6 +770,8 @@ def verificar_plan(
     permisos_atributos: dict[str, set[str]] | None = None,
     waf_categorias: set[str] | None = None,
     max_creates: int = 0,
+    credenciales_contexto: Credenciales | None = None,
+    credenciales_sha256_esperado: str | None = None,
 ) -> list[str]:
     permisos_acciones = permisos_acciones or {}
     permisos_atributos = permisos_atributos or {}
@@ -437,8 +780,36 @@ def verificar_plan(
     errores, cambios = _validar_estructura(plan)
     if errores:
         return errores
+
+    # Valores efectivos del plan: la lista real, no el conteo de comillas.
+    credenciales_plan, problemas_credenciales = credenciales_del_plan(plan)
+    errores.extend(problemas_credenciales)
+    if credenciales_plan is not None and credenciales_contexto is not None:
+        if huella_conjunto(credenciales_plan.valores) != huella_conjunto(credenciales_contexto.valores):
+            errores.append(
+                "CREDENCIALES_PLAN_DISTINTO_CONTEXTO: el plan aplica "
+                f"{credenciales_plan.cantidad} credencial(es) distinta(s) del contexto autorizado "
+                f"({credenciales_contexto.cantidad})"
+            )
+    if credenciales_sha256_esperado:
+        esperado = credenciales_sha256_esperado.strip().lower()
+        if not PATRON_SHA256_CREDENCIALES.fullmatch(esperado):
+            errores.append(
+                "CREDENCIALES_SHA_INVALIDO: --credenciales-sha256 exige 64 hexadecimales"
+            )
+        elif credenciales_plan is None:
+            errores.append(
+                "CREDENCIALES_SHA_SIN_LISTA: el plan no declara variables de credenciales; "
+                "la huella solo se puede comparar contra el contexto"
+            )
+        elif credenciales_plan.sha256 != esperado:
+            errores.append(
+                "CREDENCIALES_SHA_DISTINTO plan: la huella de la lista aplicada no coincide "
+                f"(declaradas {credenciales_plan.cantidad})"
+            )
+
     if not cambios:
-        return []
+        return errores
 
     creates = 0
     for c in cambios:
@@ -557,15 +928,47 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--permitir", action="append", default=[], metavar="ADDR|acciones|atributos")
     p.add_argument("--permitir-waf-cambio", action="append", default=[], choices=sorted(CATEGORIAS_WAF))
     p.add_argument("--max-creates", type=int, default=0)
+    p.add_argument(
+        "--credenciales-sha256",
+        default=None,
+        help="huella SHA-256 autorizada de redis_passwords_aplicacion (sin imprimir el valor)",
+    )
+    p.add_argument(
+        "--huella-credenciales",
+        action="store_true",
+        help="imprime solo la huella SHA-256 y la cantidad de credenciales del contexto",
+    )
     args = p.parse_args(argv)
 
+    credenciales_contexto: Credenciales | None = None
     if args.contexto:
-        errores = verificar_contexto(args.contexto, env_dir=args.env_dir, region_esperada=args.region_esperada)
+        errores = verificar_contexto(
+            args.contexto,
+            env_dir=args.env_dir,
+            region_esperada=args.region_esperada,
+            credenciales_sha256_esperado=args.credenciales_sha256,
+        )
         if errores:
             for e in errores:
                 print(f"CONTEXTO_RECHAZADO {e}")
             return 1
+        credenciales_contexto, problemas_credenciales = credenciales_de_contexto(args.contexto)
+        if problemas_credenciales:
+            for e in problemas_credenciales:
+                print(f"CONTEXTO_RECHAZADO {e}")
+            return 1
+        if args.huella_credenciales:
+            if credenciales_contexto is None:
+                print("CREDENCIALES_SIN_LISTA: el contexto no declara credenciales")
+                return 1
+            print(
+                "CREDENCIALES_HUELLA "
+                f"n={credenciales_contexto.cantidad} sha256={credenciales_contexto.sha256}"
+            )
+            return 0
         print(f"CONTEXTO_OK base={args.contexto[0].name} release={args.contexto[1].name}")
+        if credenciales_contexto is not None:
+            print(f"CREDENCIALES_ESTRUCTURA_OK n={credenciales_contexto.cantidad}")
         # Preflight puro: valido y sin plan todavia no es un error.
         if not args.productivo and not args.plan:
             return 0
@@ -618,6 +1021,8 @@ def main(argv: list[str] | None = None) -> int:
         permisos_atributos=permisos_atributos,
         waf_categorias=set(args.permitir_waf_cambio),
         max_creates=args.max_creates,
+        credenciales_contexto=credenciales_contexto,
+        credenciales_sha256_esperado=args.credenciales_sha256,
     )
     if errores:
         for e in errores:

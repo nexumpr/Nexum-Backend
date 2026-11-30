@@ -37,7 +37,9 @@ EXTENSION_POR_LENGUAJE = {"go": ".go", "python": ".py"}
 
 MARCADOR_FIXTURE = {
     "go": "herramientas/semgrep/fixtures/inseguro/",
-    "python": "herramientas/semgrep/fixtures/inseguro-python/",
+    # Fuera de `.semgrepignore`: Semgrep aplica ese archivo incluso con ruta
+    # explicita, y el escaneo principal lo omite con `--exclude`.
+    "python": "herramientas/semgrep/fixtures-python/",
 }
 
 

@@ -151,6 +151,72 @@ class DependenciasPython(unittest.TestCase):
             resultado = dep.verificar(raiz)
             self.assertTrue(any("via paralela" in p for p in resultado["problemas"]))
 
+    def test_dependencia_ad_hoc_sin_pin_rechazada(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + "      - run: python3 -m pip install requests\n"
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("sin pin exacto" in p for p in resultado["problemas"]), resultado)
+
+    def test_pin_ad_hoc_exacto_aceptado(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + '      - run: python3 -m pip install "semgrep==1.184.0"\n'
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertEqual(resultado["resultado"], "DEPENDENCIAS_PYTHON_PASS", resultado["problemas"])
+            self.assertIn({"workflow": "go-backend.yml", "nombre": "semgrep", "version": "1.184.0"}, resultado["pines_ad_hoc"])
+
+    def test_pin_ad_hoc_contradice_requirements_rechazado(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + "      - run: python3 -m pip install pyyaml==5.4.0\n"
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("contradice requirements-ci.txt" in p for p in resultado["problemas"]), resultado)
+
+    def test_versiones_en_conflicto_entre_workflows_rechazadas(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + '      - run: python3 -m pip install "semgrep==1.184.0"\n'
+            raiz = _base(Path(temporal), workflow=workflow)
+            _escribir(
+                raiz / ".github" / "workflows" / "otro.yml",
+                "name: otro\non: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: python3 -m pip install \"semgrep==1.183.0\"\n",
+            )
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("se instala como 1.183.0" in p for p in resultado["problemas"]), resultado)
+
+    def test_index_url_rechazado(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + "      - run: python3 -m pip install --index-url https://example.invalid/simple pyyaml==6.0.2\n"
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("opcion de pip prohibida --index-url" in p for p in resultado["problemas"]), resultado)
+
+    def test_upgrade_rechazado(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + "      - run: python3 -m pip install --upgrade pyyaml==6.0.2\n"
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("opcion de pip prohibida --upgrade" in p for p in resultado["problemas"]), resultado)
+
+    def test_requisitos_desconocidos_rechazado(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = WORKFLOW_OK + "      - run: python3 -m pip install -r otros/requirements.txt\n"
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("solo se admiten" in p for p in resultado["problemas"]), resultado)
+
+    def test_url_y_extra_rechazados(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            workflow = (
+                WORKFLOW_OK
+                + "      - run: python3 -m pip install https://example.invalid/x.whl\n"
+                + "      - run: python3 -m pip install \"pyyaml[all]==6.0.2\"\n"
+            )
+            raiz = _base(Path(temporal), workflow=workflow)
+            resultado = dep.verificar(raiz)
+            self.assertTrue(any("URL, ruta VCS o extra" in p for p in resultado["problemas"]), resultado)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

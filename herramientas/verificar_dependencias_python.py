@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -35,11 +36,47 @@ REQUISITOS_CI = Path("herramientas") / "requirements-ci.txt"
 REQUISITOS_RUNTIME = Path("herramientas") / "requirements.txt"
 MANIFIESTO = Path("herramientas") / "requirements-ci.sha256"
 WORKFLOW = Path(".github") / "workflows" / "go-backend.yml"
+WORKFLOWS = Path(".github") / "workflows"
 
 PATRON_PIN = re.compile(r"^(?P<nombre>[A-Za-z0-9][A-Za-z0-9_.-]*)==(?P<version>[0-9][A-Za-z0-9._+!-]*)$")
 PATRON_DIGEST = re.compile(r"^(?P<sha256>[0-9a-f]{64})\s+\*?(?P<ruta>herramientas/requirements-ci\.txt)$")
+PATRON_INSTALACION = re.compile(r"(?:^|[\s;&|])pip\s+install\s+(?P<args>.+)$")
+PATRON_MODULO_INSTALACION = re.compile(r"python3?\s+-m\s+pip\s+install\s+(?P<args>.+)$")
 
 DEPENDENCIAS_OBLIGATORIAS = {"pyyaml", "pip-audit"}
+REQUISITOS_PERMITIDOS = {
+    "herramientas/requirements-ci.txt",
+    "herramientas/requirements.txt",
+}
+BANDERAS_PERMITIDAS = {
+    "--disable-pip-version-check",
+    "--no-cache-dir",
+    "--quiet",
+    "-q",
+    "--require-hashes",
+    "--no-input",
+    "--progress-bar",
+    "off",
+    "auto",
+    "on",
+}
+BANDERAS_PROHIBIDAS = {
+    "--upgrade",
+    "-U",
+    "--pre",
+    "--force-reinstall",
+    "-e",
+    "--editable",
+    "--no-deps",
+    "--index-url",
+    "-i",
+    "--extra-index-url",
+    "--trusted-host",
+    "--find-links",
+    "-f",
+    "--no-binary",
+    "--only-binary",
+}
 
 
 def _lineas_utiles(texto: str) -> list[str]:
@@ -109,6 +146,128 @@ def verificar_workflow(ruta: Path) -> list[str]:
     return problemas
 
 
+def _lineas_encadenadas(texto: str) -> list[tuple[int, str]]:
+    """Une lineas con continuacion de shell (`\\`) conservando el numero inicial."""
+    salida: list[tuple[int, str]] = []
+    acumulado = ""
+    inicio = 0
+    for numero, linea in enumerate(texto.splitlines(), start=1):
+        if acumulado:
+            acumulado += " " + linea.strip()
+        else:
+            acumulado = linea
+            inicio = numero
+        if acumulado.rstrip().endswith("\\"):
+            acumulado = acumulado.rstrip()[:-1]
+            continue
+        salida.append((inicio, acumulado))
+        acumulado = ""
+    if acumulado:
+        salida.append((inicio, acumulado))
+    return salida
+
+
+def _una_instalacion(archivo: str, numero: int, argumentos: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Valida una invocacion `pip install`; devuelve pines exactos y problemas."""
+    problemas: list[str] = []
+    pines: list[tuple[str, str]] = []
+    try:
+        tokens = shlex.split(argumentos, posix=True)
+    except ValueError:
+        return [], [f"{archivo}:{numero}: no se puede tokenizar `pip install {argumentos.strip()}`"]
+
+    indice = 0
+    while indice < len(tokens):
+        token = tokens[indice]
+        if token in ("-r", "--requirement"):
+            indice += 1
+            if indice >= len(tokens):
+                problemas.append(f"{archivo}:{numero}: -r sin archivo de requisitos")
+                break
+            ruta = tokens[indice].replace("\\", "/")
+            if ruta not in REQUISITOS_PERMITIDOS:
+                problemas.append(
+                    f"{archivo}:{numero}: instala desde {ruta!r}; solo se admiten "
+                    + ", ".join(sorted(REQUISITOS_PERMITIDOS))
+                )
+            indice += 1
+            continue
+        if token.startswith("-"):
+            if token in BANDERAS_PROHIBIDAS:
+                problemas.append(f"{archivo}:{numero}: opcion de pip prohibida {token}")
+            elif token not in BANDERAS_PERMITIDAS:
+                problemas.append(f"{archivo}:{numero}: opcion de pip no reconocida {token}")
+            indice += 1
+            continue
+        if "://" in token or "@" in token or "[" in token:
+            problemas.append(f"{archivo}:{numero}: dependencia por URL, ruta VCS o extra: {token!r}")
+            indice += 1
+            continue
+        coincidencia = PATRON_PIN.fullmatch(token)
+        if not coincidencia:
+            problemas.append(
+                f"{archivo}:{numero}: dependencia sin pin exacto nombre==version: {token!r}"
+            )
+            indice += 1
+            continue
+        pines.append((coincidencia.group("nombre").lower(), coincidencia.group("version")))
+        indice += 1
+    return pines, problemas
+
+
+def verificar_instalaciones(raiz: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Valida TODAS las invocaciones `pip install` de los workflows.
+
+    Devuelve (pines ad hoc, problemas). Los pines ad hoc deben ser exactos y no
+    pueden contradecir `requirements-ci.txt` ni entre workflows.
+    """
+    problemas: list[str] = []
+    pines: list[tuple[str, str, str]] = []
+    directorio = raiz / WORKFLOWS
+    if not directorio.is_dir():
+        return [], [f"no existe el directorio de workflows {WORKFLOWS}"]
+    for ruta in sorted(list(directorio.glob("*.yml")) + list(directorio.glob("*.yaml"))):
+        try:
+            texto = ruta.read_text(encoding="utf-8")
+        except OSError as exc:
+            problemas.append(f"no se puede leer {ruta}: {exc}")
+            continue
+        for numero, linea in _lineas_encadenadas(texto):
+            if "pip_audit" in linea or "pip-audit" in linea:
+                continue
+            coincidencia = PATRON_MODULO_INSTALACION.search(linea) or PATRON_INSTALACION.search(linea)
+            if not coincidencia:
+                continue
+            encontrados, encontrados_problemas = _una_instalacion(
+                ruta.name, numero, coincidencia.group("args")
+            )
+            problemas.extend(encontrados_problemas)
+            for nombre, version in encontrados:
+                pines.append((ruta.name, nombre, version))
+    return pines, problemas
+
+
+def _validar_pines_ad_hoc(
+    pines: list[tuple[str, str, str]], mapa_ci: dict[str, str]
+) -> list[str]:
+    problemas: list[str] = []
+    vistos: dict[str, tuple[str, str]] = {}
+    for archivo, nombre, version in pines:
+        if nombre in mapa_ci and mapa_ci[nombre] != version:
+            problemas.append(
+                f"{archivo}: {nombre}=={version} contradice requirements-ci.txt "
+                f"({nombre}=={mapa_ci[nombre]})"
+            )
+        anterior = vistos.get(nombre)
+        if anterior and anterior[1] != version:
+            problemas.append(
+                f"{archivo}: {nombre} se instala como {version} y como {anterior[1]} en {anterior[0]}"
+            )
+        else:
+            vistos[nombre] = (archivo, version)
+    return problemas
+
+
 def verificar(raiz: Path = RAIZ) -> dict:
     problemas: list[str] = []
 
@@ -156,11 +315,19 @@ def verificar(raiz: Path = RAIZ) -> dict:
 
     problemas.extend(verificar_workflow(ruta_workflow))
 
+    pines_ad_hoc, problemas_instalaciones = verificar_instalaciones(raiz)
+    problemas.extend(problemas_instalaciones)
+    problemas.extend(_validar_pines_ad_hoc(pines_ad_hoc, mapa_ci))
+
     return {
         "resultado": "DEPENDENCIAS_PYTHON_PASS" if not problemas else "DEPENDENCIAS_PYTHON_FAIL",
         "problemas": problemas,
         "dependencias": [{"nombre": nombre, "version": version} for nombre, version in requisitos_ci],
         "runtime": [{"nombre": nombre, "version": version} for nombre, version in requisitos_runtime],
+        "pines_ad_hoc": [
+            {"workflow": archivo, "nombre": nombre, "version": version}
+            for archivo, nombre, version in pines_ad_hoc
+        ],
         "requirements_ci_sha256": digest_observado,
         "workflow": str(WORKFLOW).replace("\\", "/"),
         "aws_consultado": False,

@@ -368,10 +368,10 @@ class ReglasSemgrep(unittest.TestCase):
             ruta.write_text(
                 json.dumps({
                     "results": [
-                        {"check_id": "nexum.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
-                        {"check_id": "nexum.nexum-python-eval-exec", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
-                        {"check_id": "nexum.nexum-python-yaml-loader-inseguro", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
-                        {"check_id": "nexum.nexum-python-requests-sin-timeout", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-eval-exec", "path": "herramientas/semgrep/fixtures-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-yaml-loader-inseguro", "path": "herramientas/semgrep/fixtures-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-requests-sin-timeout", "path": "herramientas/semgrep/fixtures-python/inseguro.py"},
                     ]
                 }),
                 encoding="utf-8",
@@ -384,7 +384,7 @@ class ReglasSemgrep(unittest.TestCase):
     def test_fixture_python_infiere_lenguaje(self) -> None:
         self.assertEqual(
             fixture_semgrep.inferir_lenguaje(
-                ["herramientas/semgrep/fixtures/inseguro-python/inseguro.py"]
+                ["herramientas/semgrep/fixtures-python/inseguro.py"]
             ),
             "python",
         )
@@ -399,7 +399,7 @@ class ReglasSemgrep(unittest.TestCase):
             ruta = Path(temporal) / "semgrep-python.json"
             ruta.write_text(
                 json.dumps({"results": [
-                    {"check_id": "x.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"}
+                    {"check_id": "x.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures-python/inseguro.py"}
                 ]}),
                 encoding="utf-8",
             )
@@ -414,7 +414,7 @@ class ReglasSemgrep(unittest.TestCase):
             ruta.write_text(
                 json.dumps({
                     "results": [
-                        {"check_id": "nexum.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures-python/inseguro.py"},
                     ]
                 }),
                 encoding="utf-8",
@@ -427,7 +427,7 @@ class ReglasSemgrep(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporal:
             ruta = Path(temporal) / "semgrep.json"
             resultados = [
-                {"check_id": f"nexum.{regla}", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"}
+                {"check_id": f"nexum.{regla}", "path": "herramientas/semgrep/fixtures-python/inseguro.py"}
                 for regla in fixture_semgrep.REGLAS_POR_LENGUAJE["python"]
             ]
             resultados.append(

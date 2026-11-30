@@ -532,6 +532,7 @@ jobs:
         run: |
           semgrep --config herramientas/semgrep/nexum.yml \
             --metrics=off --disable-version-check \
+            --exclude herramientas/semgrep/fixtures \
             --severity ERROR --error \
             --json --output semgrep.json \
             cmd internal pkg tests/unit tests/security tests/integration
@@ -550,6 +551,8 @@ jobs:
         run: |
           semgrep --config herramientas/semgrep/nexum.yml \
             --metrics=off --disable-version-check \
+            --exclude herramientas/semgrep/fixtures \
+            --exclude herramientas/semgrep/fixtures-python \
             --severity ERROR --error \
             --json --output semgrep-python.json \
             herramientas ml sdd/03-endpoints/herramientas
@@ -592,7 +595,7 @@ jobs:
             --metrics=off --disable-version-check \
             --severity ERROR --error \
             --json --output "$RUNNER_TEMP/semgrep-fixture-python.json" \
-            herramientas/semgrep/fixtures/inseguro-python || rc=$?
+            herramientas/semgrep/fixtures-python || rc=$?
           python3 herramientas/verificar_fixture_semgrep.py "$RUNNER_TEMP/semgrep-fixture-python.json" "$rc" --lenguaje python
 
   integracion:
