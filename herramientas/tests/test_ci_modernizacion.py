@@ -362,6 +362,82 @@ class ReglasSemgrep(unittest.TestCase):
             self.assertFalse(correcto)
             self.assertTrue(any("no detectaron" in problema for problema in problemas))
 
+    def test_fixture_python_valido_pasa(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "semgrep-python.json"
+            ruta.write_text(
+                json.dumps({
+                    "results": [
+                        {"check_id": "nexum.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-eval-exec", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-yaml-loader-inseguro", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                        {"check_id": "nexum.nexum-python-requests-sin-timeout", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            correcto, problemas = fixture_semgrep.verificar(ruta, 1)
+            self.assertTrue(correcto, problemas)
+            correcto, problemas = fixture_semgrep.verificar(ruta, 1, "python")
+            self.assertTrue(correcto, problemas)
+
+    def test_fixture_python_infiere_lenguaje(self) -> None:
+        self.assertEqual(
+            fixture_semgrep.inferir_lenguaje(
+                ["herramientas/semgrep/fixtures/inseguro-python/inseguro.py"]
+            ),
+            "python",
+        )
+        self.assertEqual(
+            fixture_semgrep.inferir_lenguaje(["herramientas/semgrep/fixtures/inseguro/main.go"]),
+            "go",
+        )
+        self.assertIsNone(fixture_semgrep.inferir_lenguaje(["a.py", "b.go"]))
+
+    def test_fixture_python_con_reglas_go_falla(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "semgrep-python.json"
+            ruta.write_text(
+                json.dumps({"results": [
+                    {"check_id": "x.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"}
+                ]}),
+                encoding="utf-8",
+            )
+            correcto, problemas = fixture_semgrep.verificar(ruta, 1, "go")
+            self.assertFalse(correcto)
+            self.assertTrue(any("fixture esperado" in problema for problema in problemas))
+            self.assertTrue(any("no detectaron" in problema for problema in problemas))
+
+    def test_fixture_python_incompleto_falla(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "semgrep.json"
+            ruta.write_text(
+                json.dumps({
+                    "results": [
+                        {"check_id": "nexum.nexum-python-subprocess-shell", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            correcto, problemas = fixture_semgrep.verificar(ruta, 1, "python")
+            self.assertFalse(correcto)
+            self.assertTrue(any("no detectaron" in problema for problema in problemas))
+
+    def test_fixture_python_con_extension_ajena_falla(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "semgrep.json"
+            resultados = [
+                {"check_id": f"nexum.{regla}", "path": "herramientas/semgrep/fixtures/inseguro-python/inseguro.py"}
+                for regla in fixture_semgrep.REGLAS_POR_LENGUAJE["python"]
+            ]
+            resultados.append(
+                {"check_id": "nexum.nexum-python-eval-exec", "path": "herramientas/semgrep/fixtures/inseguro/main.go"}
+            )
+            ruta.write_text(json.dumps({"results": resultados}), encoding="utf-8")
+            correcto, problemas = fixture_semgrep.verificar(ruta, 1, "python")
+            self.assertFalse(correcto)
+            self.assertTrue(any("extensiones" in problema for problema in problemas))
+
 
 if __name__ == "__main__":
     unittest.main()

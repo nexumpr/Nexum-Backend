@@ -10,7 +10,8 @@ comprueba:
 - digest del ZIP contra el ``digest`` publicado por GitHub;
 - ``binario.sha256`` interno contra los bytes del binario;
 - ELF de 64 bits, little-endian, AArch64;
-- SBOM SPDX 2.x;
+- SBOM SPDX 2.x **vinculado al SHA-256 del binario** (paquete
+  ``SPDXRef-Package-nexum-backend-binario``);
 - unidad systemd esperada.
 
 Escribe un manifiesto de custodia **fuera del repositorio**. No publica en S3,
@@ -36,6 +37,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "herramientas"))
 
 import verificar_run_ci as run_ci  # noqa: E402
+import vincular_sbom_binario as sbom_binario  # noqa: E402
 
 REPOSITORIO = "nexumpr/Nexum-Backend"
 WORKFLOW = ".github/workflows/go-backend.yml"
@@ -189,7 +191,7 @@ def _verificar_binario(zip_path: Path, sha40: str, artefacto: Mapping[str, Any])
     }
 
 
-def _verificar_sbom(zip_path: Path, artefacto: Mapping[str, Any]) -> dict[str, Any]:
+def _verificar_sbom(zip_path: Path, artefacto: Mapping[str, Any], sha256_binario: str) -> dict[str, Any]:
     contenido = _leer_miembro_zip(zip_path, "sbom.spdx.json", "SBOM")
     try:
         datos = json.loads(contenido.decode("utf-8"))
@@ -204,12 +206,17 @@ def _verificar_sbom(zip_path: Path, artefacto: Mapping[str, Any]) -> dict[str, A
         raise ErrorRelease(["SBOM_SIN_NOMBRE"])
     if not isinstance(datos.get("packages"), list):
         raise ErrorRelease(["SBOM_SIN_PACKAGES"])
+    problemas = sbom_binario.verificar_vinculo(datos, sha256_binario)
+    if problemas:
+        raise ErrorRelease([f"SBOM_SIN_VINCULO_BINARIO: {problema}" for problema in problemas])
     return {
         "nombre": "sbom.spdx.json",
         "bytes": len(contenido),
         "sha256": sha256_bytes(contenido),
         "spdx_version": spdx,
         "packages": len(datos["packages"]),
+        "binario_sha256": sha256_binario,
+        "binario_vinculado": True,
         "artefacto_zip": _validar_artefacto_zip(artefacto, zip_path),
     }
 
@@ -309,7 +316,7 @@ def preparar_release(
     art_sbom = _artefacto_por_nombre(artefactos, nombre_sbom)
 
     binario = _verificar_binario(binario_zip, sha, art_binario)
-    sbom = _verificar_sbom(sbom_zip, art_sbom)
+    sbom = _verificar_sbom(sbom_zip, art_sbom, binario["sha256"])
     unidad_verificada = _verificar_unidad(unidad, unidad_sha256_esperado)
 
     destino_resuelto.mkdir(parents=True, exist_ok=True)
@@ -339,6 +346,7 @@ def preparar_release(
             "digest_interno_binario": True,
             "elf_aarch64": True,
             "sbom_spdx_2": True,
+            "sbom_binario_vinculado": True,
             "unidad_valida": True,
             "destino_fuera_del_repositorio": True,
         },
@@ -358,6 +366,7 @@ def preparar_release(
         "limitaciones": [
             "No se reconstruye el binario desde el código; se promueve el artefacto de CI.",
             "La cadena de custodia empieza en el run autenticado y su digest de artefacto.",
+            "El SBOM debe declarar el SHA-256 del binario; el vinculo es una comprobacion de consistencia, no una firma criptografica.",
             "No se verifica la unidad instalada en las instancias.",
             "No se publica en S3 ni se ejecuta Terraform, ASG o instance refresh.",
         ],

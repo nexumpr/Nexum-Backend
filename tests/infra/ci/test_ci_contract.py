@@ -415,14 +415,46 @@ class SastSemgrep(unittest.TestCase):
                 "nexum-hash-debil-md5",
                 "nexum-hash-debil-sha1",
                 "nexum-http-cliente-sin-timeout",
+                "nexum-python-subprocess-shell",
+                "nexum-python-eval-exec",
+                "nexum-python-yaml-loader-inseguro",
+                "nexum-python-requests-sin-timeout",
             },
         )
 
-    def test_reglas_son_bloqueantes_y_para_go(self) -> None:
+    def test_reglas_son_bloqueantes_y_del_lenguaje_declarado(self) -> None:
         for regla in self.reglas["rules"]:
             self.assertEqual(regla["severity"], "ERROR", regla["id"])
-            self.assertEqual(regla["languages"], ["go"], regla["id"])
+            self.assertIn(regla["languages"], (["go"], ["python"]), regla["id"])
             self.assertTrue(regla.get("message"), regla["id"])
+
+    def test_reglas_python_minimas(self) -> None:
+        reglas = {regla["id"]: regla for regla in self.reglas["rules"]}
+        for identificador in (
+            "nexum-python-subprocess-shell",
+            "nexum-python-eval-exec",
+            "nexum-python-yaml-loader-inseguro",
+            "nexum-python-requests-sin-timeout",
+        ):
+            self.assertIn(identificador, reglas)
+            self.assertEqual(reglas[identificador]["languages"], ["python"], identificador)
+            self.assertEqual(reglas[identificador]["severity"], "ERROR", identificador)
+
+    def test_fixture_negativo_python_existe_y_es_inseguro(self) -> None:
+        fixture = RAIZ / "herramientas" / "semgrep" / "fixtures" / "inseguro-python" / "inseguro.py"
+        self.assertTrue(fixture.is_file())
+        contenido = _leer(fixture)
+        self.assertIn("shell=True", contenido)
+        self.assertIn("eval(", contenido)
+        self.assertIn("exec(", contenido)
+        self.assertIn("yaml.load(", contenido)
+        self.assertIn("requests.get(", contenido)
+        self.assertNotIn("infra/terraform", fixture.as_posix())
+
+    def test_semgrepignore_excluye_los_fixtures_del_escaneo_principal(self) -> None:
+        ignore = _leer(RAIZ / ".semgrepignore")
+        for ruta in ("tests/fixtures/", "herramientas/semgrep/fixtures/"):
+            self.assertIn(ruta, ignore)
 
     def test_fixture_negativo_existe_y_es_inseguro(self) -> None:
         contenido = _leer(SEMGREP_FIXTURE)
@@ -442,6 +474,16 @@ class SastSemgrep(unittest.TestCase):
     def test_prueba_negativa_ejecutada(self) -> None:
         self.assertIn("verificar_fixture_semgrep.py", self.texto)
         self.assertIn("herramientas/semgrep/fixtures/inseguro", self.texto)
+        self.assertIn("herramientas/semgrep/fixtures/inseguro-python", self.texto)
+        self.assertIn("--lenguaje python", self.texto)
+
+    def test_el_escaneo_python_no_alcanza_su_fixture(self) -> None:
+        bloque = self.texto.split("jobs:", 1)[1]
+        inicio = bloque.index("Semgrep SAST sobre herramientas Python")
+        tramo = bloque[inicio : bloque.index("Publicar hallazgos SAST")]
+        self.assertIn("herramientas ml sdd/03-endpoints/herramientas", tramo)
+        self.assertNotIn("herramientas/semgrep/fixtures", tramo)
+        self.assertIn("len(escaneados) < 20", tramo)
 
 
 class IntegracionYFuzzing(unittest.TestCase):
