@@ -1,63 +1,63 @@
 <#
 .SYNOPSIS
-    Procedimiento productivo unico para aplicar Terraform en H09.
+    Procedimiento productivo unico de Terraform para H09 (dos modos separados).
 
 .DESCRIPTION
-    Fuerza la secuencia completa y no permite saltarse el guardia:
+    Modo `plan`    : preflight + plan guardado + SHA-256 + JSON propio + guardia + resumen.
+    Modo `aplicar` : re-verifica SHA y guardia y aplica EXACTAMENTE el archivo autorizado.
 
-      1. Preflight de contexto (var-files exactos, backend, entorno limpio).
-      2. `terraform plan` guardado en custodia.
-      3. SHA-256 del plan.
-      4. `terraform show -json` generado por el guardia sobre ESE plan.
-      5. Guardia estructural (fallo cerrado).
-      6. Resumen sanitizado.
-      7. Gate humano ligado al SHA y al alcance.
-      8. Re-verificacion del SHA y del guardia.
-      9. `terraform apply` del archivo exacto (sin -auto-approve).
-     10. Verificacion posterior y resumen.
+    La separacion existe porque la autorizacion humana se concede entre ambos modos
+    (fuera de este proceso). No se usa `Read-Host`: el script es apto para ejecucion
+    no interactiva. La aprobacion llega como `-ShaAutorizado`, que debe coincidir con
+    el SHA-256 recalculado en el momento de aplicar.
 
-    Un JSON externo no puede certificar el plan: el guardia genera el suyo con
-    `terraform show -json` sobre el binario autorizado (modo `--productivo`).
+    No se copia el plan al entorno: se aplica la ruta absoluta verificada.
+    No se usa `-auto-approve`. No se imprimen valores de atributos ni tfvars.
 
-    No imprime valores de atributos ni contenido de tfvars: los planes contienen
-    secretos en claro.
+.PARAMETER Modo
+    `plan` o `aplicar`.
 
 .PARAMETER Base
-    `fase-base.tfvars` (contiene principal, credencial Redis y desplegar_aplicacion).
+    `fase-base.tfvars`.
 
 .PARAMETER Release
-    `release-<version>.tfvars` vigente. Debe ir en segundo lugar.
-
-.PARAMETER EnvDir
-    Directorio del entorno Terraform (por defecto infra/terraform/envs/h08i).
+    `release-<version>.tfvars` vigente.
 
 .PARAMETER Custodia
-    Directorio de custodia donde se guarda el plan.
+    Directorio de custodia donde vive el plan.
+
+.PARAMETER EnvDir
+    Directorio del entorno Terraform inicializado.
 
 .PARAMETER Nombre
-    Etiqueta del plan y del Gate (por defecto `h09`).
+    Etiqueta del plan (por defecto `h09`).
 
 .PARAMETER Permitir
     Autorizaciones exactas `DIRECCION|acciones|atributos`. Repetible.
 
 .PARAMETER PermitirWaf
-    Categorias WAF autorizadas (default_action, override, prioridad, rate_limit, reglas, ventana).
+    Categorias WAF autorizadas.
+
+.PARAMETER ShaAutorizado
+    Obligatorio en modo `aplicar`. SHA-256 del plan aprobado por el humano.
 
 .PARAMETER Region
     Region esperada (por defecto us-east-2).
 
-.PARAMETER SoloPlan
-    Se detiene tras el resumen sanitizado y el SHA (no pide Gate ni aplica).
+.EXAMPLE
+    pwsh -File herramientas/procedimiento_apply_h09.ps1 -Modo plan `
+        -Base C:\custodia\fase-base.tfvars -Release C:\custodia\release-v0221c.tfvars `
+        -Custodia C:\custodia -EnvDir infra/terraform/envs/h08i -Nombre h09-kms `
+        -Permitir 'module.observabilidad[0].aws_kms_key.alertas[0]|update|policy'
 
 .EXAMPLE
-    pwsh -File herramientas/procedimiento_apply_h09.ps1 `
-        -Base C:\custodia\fase-base.tfvars `
-        -Release C:\custodia\release-v0221c.tfvars `
-        -Custodia C:\custodia -Nombre h09-kms `
-        -Permitir 'module.observabilidad[0].aws_kms_key.alertas[0]|update|policy'
+    pwsh -File herramientas/procedimiento_apply_h09.ps1 -Modo aplicar `
+        -Base ... -Release ... -Custodia C:\custodia -EnvDir infra/terraform/envs/h08i `
+        -Nombre h09-kms -Permitir '...' -ShaAutorizado <SHA256>
 #>
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory = $true)][ValidateSet('plan', 'aplicar')][string]$Modo,
     [Parameter(Mandatory = $true)][string]$Base,
     [Parameter(Mandatory = $true)][string]$Release,
     [Parameter(Mandatory = $true)][string]$Custodia,
@@ -65,109 +65,95 @@ param(
     [string]$Nombre = 'h09',
     [string[]]$Permitir = @(),
     [string[]]$PermitirWaf = @(),
-    [string]$Region = 'us-east-2',
-    [switch]$SoloPlan
+    [string]$ShaAutorizado,
+    [string]$Region = 'us-east-2'
 )
 
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $guardia = Join-Path $raiz 'herramientas/verificar_plan_h09.py'
-$plan = Join-Path $Custodia "$Nombre.tfplan"
+$plan = (Join-Path $Custodia "$Nombre.tfplan")
 $log = Join-Path $Custodia "$Nombre-plan.log"
+$envAbs = (Resolve-Path $EnvDir).Path
 
-function Paso($n, $texto) { Write-Host "[$n/10] $texto" }
+function Fallo($msg) { Write-Host "ABORTADO: $msg"; exit 1 }
 
-# 1. Preflight de contexto ---------------------------------------------------
-Paso 1 'Preflight de contexto'
-if (-not (Test-Path $guardia)) { throw "No existe el guardia: $guardia" }
-if (-not (Test-Path $Base)) { throw "No existe -Base: $Base" }
-if (-not (Test-Path $Release)) { throw "No existe -Release: $Release" }
-if (-not (Test-Path $Custodia)) { throw "No existe -Custodia: $Custodia" }
+foreach ($p in @($guardia, $Base, $Release)) { if (-not (Test-Path $p)) { Fallo "no existe $p" } }
+if (-not (Test-Path $Custodia)) { Fallo "no existe la custodia $Custodia" }
 
-$argsContexto = @($guardia, '--contexto', $Base, $Release, '--env-dir', $EnvDir, '--region', $Region)
-& py -3 @argsContexto
-if ($LASTEXITCODE -ne 0) { throw 'Preflight de contexto RECHAZADO: no se genera plan.' }
+$argsGuardiaBase = @($guardia, '--env-dir', $envAbs)
+foreach ($p in $Permitir) { $argsGuardiaBase += @('--permitir', $p) }
+foreach ($w in $PermitirWaf) { $argsGuardiaBase += @('--permitir-waf-cambio', $w) }
 
-# 2. Plan guardado -----------------------------------------------------------
-Paso 2 'Generando plan guardado'
-Push-Location $EnvDir
-try {
-    terraform plan -input=false -var-file $Base -var-file $Release -out $plan 2>&1 |
-        Tee-Object -FilePath $log | Select-Object -Last 12
-    if ($LASTEXITCODE -ne 0) { throw 'terraform plan fallo' }
-} finally { Pop-Location }
+if ($Modo -eq 'plan') {
+    # 1. Preflight (debe terminar en 0 sin plan todavia)
+    Write-Host '[1] Preflight de contexto'
+    & py -3 $guardia --contexto $Base $Release --env-dir $envAbs --region $Region
+    if ($LASTEXITCODE -ne 0) { Fallo 'preflight de contexto rechazado' }
 
-# 3. SHA-256 -----------------------------------------------------------------
-Paso 3 'Calculando SHA-256 del plan'
-if (-not (Test-Path $plan)) { throw "No se genero el plan: $plan" }
-$sha = (Get-FileHash -Algorithm SHA256 -Path $plan).Hash
-$bytes = (Get-Item $plan).Length
-Write-Host "PLAN archivo=$plan bytes=$bytes sha256=$sha"
+    # 2. Plan guardado
+    Write-Host '[2] terraform plan'
+    Push-Location $envAbs
+    try {
+        terraform plan -input=false -var-file $Base -var-file $Release -out $plan 2>&1 |
+            Tee-Object -FilePath $log | Select-Object -Last 10
+        if ($LASTEXITCODE -ne 0) { Fallo 'terraform plan fallo' }
+    } finally { Pop-Location }
 
-# 4 y 5. Guardia en modo productivo (genera el JSON desde el plan) ------------
-Paso 4 'Generando JSON desde el plan autorizado (terraform show)'
-Paso 5 'Guardia estructural (fallo cerrado)'
-$argsGuardia = @($guardia, '--productivo', '--tfplan', $plan, '--sha-autorizado', $sha)
-foreach ($p in $Permitir) { $argsGuardia += @('--permitir', $p) }
-foreach ($w in $PermitirWaf) { $argsGuardia += @('--permitir-waf-cambio', $w) }
-& py -3 @argsGuardia
-if ($LASTEXITCODE -ne 0) { throw 'Guardia RECHAZO el plan: no se aplica.' }
+    # 3. SHA-256
+    Write-Host '[3] SHA-256'
+    if (-not (Test-Path $plan)) { Fallo "no se genero $plan" }
+    $sha = (Get-FileHash -Algorithm SHA256 -Path $plan).Hash
+    Write-Host "PLAN=$plan BYTES=$((Get-Item $plan).Length) SHA256=$sha"
 
-# 6. Resumen sanitizado ------------------------------------------------------
-Paso 6 'Resumen sanitizado'
-Write-Host "  plan: $plan"
-Write-Host "  bytes: $bytes"
-Write-Host "  sha256: $sha"
-Write-Host "  autorizaciones: $($Permitir -join ' ; ')"
-Write-Host "  waf: $($PermitirWaf -join ', ')"
+    # 4-5. Guardia productivo (JSON generado por terraform show en el env correcto)
+    Write-Host '[4-5] terraform show -json + guardia'
+    & py -3 @argsGuardiaBase --productivo --tfplan $plan --sha-autorizado $sha
+    if ($LASTEXITCODE -ne 0) { Fallo 'el guardia rechazo el plan' }
 
-if ($SoloPlan) {
-    Write-Host 'SoloPlan: detenido antes del Gate. Nada aplicado.'
+    # 6. Resumen sanitizado
+    Write-Host '[6] Resumen'
+    Write-Host "  permitidos: $($Permitir -join ' ; ')"
+    Write-Host "  waf: $($PermitirWaf -join ', ')"
+    Write-Host ''
+    Write-Host "GATE_SHA256=$sha"
+    Write-Host 'Siguiente: autorizacion humana y luego -Modo aplicar -ShaAutorizado <mismo SHA>.'
     exit 0
 }
 
-# 7. Gate humano ligado a SHA y alcance --------------------------------------
-Paso 7 'Gate humano'
-$fraseEsperada = "APRUEBO_APPLY_$($Nombre.ToUpper())_SHA256_$sha"
-Write-Host ''
-Write-Host 'Para aplicar, escriba EXACTAMENTE:'
-Write-Host "  $fraseEsperada"
-$frase = Read-Host 'Frase de autorizacion'
-if ($frase -ne $fraseEsperada) {
-    Write-Host 'Gate NO concedido o alterado. No se aplica.'
-    exit 1
+# --- Modo aplicar -----------------------------------------------------------
+if (-not $ShaAutorizado) { Fallo 'modo aplicar exige -ShaAutorizado' }
+if (-not (Test-Path $plan)) { Fallo "no existe el plan $plan" }
+
+Write-Host '[7] Re-verificando SHA y guardia antes de aplicar'
+$shaActual = (Get-FileHash -Algorithm SHA256 -Path $plan).Hash
+if ($shaActual -ne $ShaAutorizado.ToUpper()) {
+    Fallo "SHA distinto del autorizado (actual=$($shaActual.Substring(0,16))... esperado=$($ShaAutorizado.Substring(0,16))...)"
 }
+& py -3 @argsGuardiaBase --productivo --tfplan $plan --sha-autorizado $shaActual
+if ($LASTEXITCODE -ne 0) { Fallo 'el guardia dejo de aceptar el plan' }
 
-# 8. Re-verificacion ---------------------------------------------------------
-Paso 8 'Re-verificando SHA y guardia antes de aplicar'
-$sha2 = (Get-FileHash -Algorithm SHA256 -Path $plan).Hash
-if ($sha2 -ne $sha) { throw 'El plan cambio entre el Gate y el apply. Abortado.' }
-& py -3 @argsGuardia
-if ($LASTEXITCODE -ne 0) { throw 'El guardia dejo de aceptar el plan. Abortado.' }
-
-# 9. Apply del archivo exacto ------------------------------------------------
-Paso 9 'terraform apply del plan autorizado (sin -auto-approve)'
-Push-Location $EnvDir
+Write-Host '[8] terraform apply del archivo absoluto autorizado (sin -auto-approve)'
+Push-Location $envAbs
 try {
-    Copy-Item $plan (Join-Path $EnvDir (Split-Path -Leaf $plan)) -Force
-    terraform apply (Split-Path -Leaf $plan) 2>&1 | Tee-Object -FilePath "$log.apply" | Select-Object -Last 12
+    terraform apply "$plan" 2>&1 | Tee-Object -FilePath "$log.apply" | Select-Object -Last 10
     $rc = $LASTEXITCODE
-    Remove-Item (Join-Path $EnvDir (Split-Path -Leaf $plan)) -Force -ErrorAction SilentlyContinue
 } finally { Pop-Location }
-if ($rc -ne 0) { throw "terraform apply fallo (rc=$rc)" }
+if ($rc -ne 0) { Fallo "terraform apply fallo (rc=$rc)" }
 
-# 10. Verificacion posterior -------------------------------------------------
-Paso 10 'Verificacion posterior'
-Push-Location $EnvDir
+Write-Host '[9] Verificacion posterior'
+Push-Location $envAbs
 try {
     terraform plan -input=false -var-file $Base -var-file $Release -detailed-exitcode 2>&1 |
-        Select-Object -Last 6
-    switch ($LASTEXITCODE) {
-        0 { Write-Host 'POST_APPLY: sin cambios pendientes (reconciliado)' }
-        2 { Write-Host 'POST_APPLY: quedan cambios pendientes; revisar con Gate propio' }
-        default { Write-Host "POST_APPLY: terraform plan fallo (rc=$LASTEXITCODE)" }
-    }
+        Select-Object -Last 5
+    $rcPlan = $LASTEXITCODE
 } finally { Pop-Location }
 
-Write-Host "APPLY_COMPLETO sha256=$sha"
+switch ($rcPlan) {
+    0 { Write-Host 'POST_APPLY=RESTAURADO (sin cambios pendientes)' }
+    2 { Fallo 'POST_APPLY=CAMBIOS_PENDIENTES: la reconciliacion no esta limpia' }
+    default { Fallo "POST_APPLY=ERROR (rc=$rcPlan)" }
+}
+
+Write-Host "APPLY_COMPLETO SHA256=$shaActual"
 exit 0

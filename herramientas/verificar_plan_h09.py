@@ -195,13 +195,13 @@ def _validar_estructura(plan: object) -> tuple[list[str], list[dict]]:
         if tuple(int(x) for x in tv.split(".")) < (1, 5, 0):
             errores.append("PLAN_TERRAFORM_VERSION_ANTIGUA")
 
-    if plan.get("applyable") is False:
-        errores.append("PLAN_NO_APLICABLE")
     if plan.get("complete") is False:
         errores.append("PLAN_INCOMPLETO")
     if plan.get("errored") is True:
         errores.append("PLAN_CON_ERRORES")
 
+    # `applyable=false` es normal en un plan no-op (no hay nada que aplicar).
+    # Solo es un error si el plan declara cambios reales.
     if "resource_changes" not in plan:
         errores.append("PLAN_SIN_RESOURCE_CHANGES: un JSON vacio no certifica ausencia de cambios")
         return errores, []
@@ -209,6 +209,17 @@ def _validar_estructura(plan: object) -> tuple[list[str], list[dict]]:
     if not isinstance(cambios, list):
         errores.append("PLAN_RESOURCE_CHANGES_NO_LISTA")
         return errores, []
+
+    def _hay_cambios() -> bool:
+        for c in cambios:
+            if isinstance(c, dict):
+                acts = (c.get("change") or {}).get("actions") or []
+                if list(acts) != ["no-op"]:
+                    return True
+        return False
+
+    if plan.get("applyable") is False and _hay_cambios():
+        errores.append("PLAN_NO_APLICABLE: declara cambios y no es aplicable")
 
     vistos: set[str] = set()
     for c in cambios:
@@ -332,18 +343,34 @@ def _verificar_waf(cambio: dict, address: str, categorias: set[str]) -> list[str
 # Auditoria
 # ---------------------------------------------------------------------------
 def _parsear_permisos(entradas: list[str]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """`ADDRESS|accion1+accion2|attr1,attr2` -> (acciones, atributos) por direccion."""
+    """`ADDRESS|accion1+accion2|attr1,attr2` -> (acciones, atributos) por direccion.
+
+    Una autorizacion de `update` sin lista de atributos es ambigua y se rechaza:
+    autorizar una actualizacion no equivale a autorizar cualquier cambio.
+    """
     acciones: dict[str, set[str]] = {}
     atributos: dict[str, set[str]] = {}
     for e in entradas:
-        partes = e.split("|")
-        if len(partes) < 2:
-            raise ValueError(f"permiso mal formado: {e}")
-        addr, accs = partes[0].strip(), partes[1].strip()
-        attrs = partes[2].strip() if len(partes) > 2 else ""
-        acciones.setdefault(addr, set()).update(a for a in accs.split("+") if a)
-        if attrs:
-            atributos.setdefault(addr, set()).update(a for a in attrs.split(",") if a)
+        partes = [x.strip() for x in e.split("|")]
+        if len(partes) < 2 or not partes[0] or not partes[1]:
+            raise ValueError(f"permiso mal formado: {e!r}")
+        addr, accs = partes[0], partes[1]
+        attrs = partes[2] if len(partes) > 2 else ""
+        lista_acc = {a for a in accs.split("+") if a}
+        if not lista_acc:
+            raise ValueError(f"permiso sin acciones: {e!r}")
+        desconocidas = lista_acc - {"update", "create", "no-op"}
+        if desconocidas:
+            raise ValueError(f"acciones no autorizables: {','.join(sorted(desconocidas))}")
+        lista_attr = {a for a in attrs.split(",") if a}
+        if "update" in lista_acc and not lista_attr:
+            raise ValueError(
+                f"permiso de update sin atributos: {addr!r}. Declare los atributos exactos "
+                "(p. ej. '|update|policy') para que el Gate tenga alcance real."
+            )
+        acciones.setdefault(addr, set()).update(lista_acc)
+        if lista_attr:
+            atributos.setdefault(addr, set()).update(lista_attr)
     return acciones, atributos
 
 
@@ -457,21 +484,26 @@ def _sha256(ruta: Path) -> str:
     return h.hexdigest().upper()
 
 
-def mostrar_plan_json(tfplan: Path) -> dict:
-    """Ejecuta `terraform show -json` y devuelve el objeto. No imprime su contenido."""
-    with tempfile.TemporaryDirectory() as tmp:
-        salida = Path(tmp) / "plan.json"
-        proc = subprocess.run(
-            ["terraform", "show", "-json", str(tfplan)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=str(tfplan.parent),
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"terraform show fallo (rc={proc.returncode})")
-        salida.write_bytes(proc.stdout)
-        return json.loads(salida.read_text(encoding="utf-8"))
+def mostrar_plan_json(tfplan: Path, env_dir: Path) -> dict:
+    """Ejecuta `terraform show -json` desde el entorno Terraform inicializado.
+
+    El plan se pasa con ruta **absoluta**: la custodia del plan no contiene
+    providers ni `.terraform`, por lo que ejecutar alli fallaria.
+    No se crean copias del plan y no se imprime su contenido.
+    """
+    if not env_dir.is_dir():
+        raise RuntimeError("env_dir no existe")
+    plan_abs = tfplan.resolve()
+    proc = subprocess.run(
+        ["terraform", "show", "-json", str(plan_abs)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(env_dir.resolve()),
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"terraform show fallo (rc={proc.returncode})")
+    return json.loads(proc.stdout.decode("utf-8", errors="replace"))
 
 
 def _resumen(plan: dict) -> str:
@@ -505,6 +537,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"CONTEXTO_RECHAZADO {e}")
             return 1
         print(f"CONTEXTO_OK base={args.contexto[0].name} release={args.contexto[1].name}")
+        # Preflight puro: valido y sin plan todavia no es un error.
+        if not args.productivo and not args.plan:
+            return 0
 
     try:
         permisos_acciones, permisos_atributos = _parsear_permisos(args.permitir)
@@ -517,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
             print("PRODUCTIVO_CON_PLAN_EXTERNO: en modo productivo el JSON no se acepta de fuera")
             return 2
         if not args.tfplan or not args.sha_autorizado:
-            print("PRODUCTIVO_INCOMPLETO: exige --tfplan y --sha-autorizado")
+            print("PRODUCTIVO_INCOMPLETO: exige --tfplan, --sha-autorizado y --env-dir")
             return 2
         if not args.tfplan.is_file():
             print(f"TFPLAN_NO_EXISTE {args.tfplan}")
@@ -527,8 +562,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"TFPLAN_SHA_DISTINTO real={real[:16]}... esperado={args.sha_autorizado[:16]}...")
             return 1
         print(f"TFPLAN_SHA_OK {real[:16]}...")
+        if not args.env_dir:
+            print("PRODUCTIVO_SIN_ENV_DIR: `terraform show` se ejecuta en el entorno Terraform inicializado")
+            return 2
         try:
-            datos = mostrar_plan_json(args.tfplan)
+            datos = mostrar_plan_json(args.tfplan, args.env_dir)
         except Exception as ex:  # noqa: BLE001
             print(f"SHOW_JSON_FALLO {type(ex).__name__}")
             return 2

@@ -178,8 +178,13 @@ class DefectoC_Estructura(unittest.TestCase):
         p["terraform_version"] = "1.4.0"
         self.assertTrue(any("ANTIGUA" in e for e in guardia.verificar_plan(p)))
 
-    def test_plan_no_aplicable(self) -> None:
-        self.assertTrue(any("NO_APLICABLE" in e for e in guardia.verificar_plan(plan(applyable=False))))
+    def test_plan_no_aplicable_con_cambios(self) -> None:
+        c = rc("a.b.c", "b", ["create"])
+        self.assertTrue(any("NO_APLICABLE" in e for e in guardia.verificar_plan(plan(c, applyable=False))))
+
+    def test_plan_no_aplicable_sin_cambios_es_noop_legitimo(self) -> None:
+        """Terraform marca `applyable=false` cuando no hay nada que aplicar."""
+        self.assertEqual(guardia.verificar_plan(plan(applyable=False)), [])
 
     def test_plan_incompleto(self) -> None:
         self.assertTrue(any("INCOMPLETO" in e for e in guardia.verificar_plan(plan(complete=False))))
