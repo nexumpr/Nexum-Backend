@@ -7,7 +7,7 @@
     ".gitattributes": "320b485dc5480ee7e4bf09ae7456c4ec41b2f50499aa21c96d0ccfad45d1bffc",
     ".github/workflows/cd-backend.yml": "200ada872ed6b359b78a389314c91c282e52ee6a25f8d6fa75b1c07a1881d79a",
     ".github/workflows/dast.yml": "b18c9b46e5ae4e6ffc66f1e81498cf87d5ce64d255eab1922a6809e6fa39848e",
-    ".github/workflows/go-backend.yml": "82271321bd0272ea08b1ab322c8bb2c50b4cdd046ca7db9540d27a331b220dae",
+    ".github/workflows/go-backend.yml": "bc67c3e981ab2abeb621c66972f5cb843e9cd3878c0b6718f775d10ce77450c2",
     ".github/workflows/sdd-validacion.yml": "19b67793fcb9c42a96085fca2e2f80f74b4c1b6e1803d6de1174c0171a2937d2",
     ".gitignore": "6feeccfef1cd45775c0b1929e0375fb09891b522a002e39efb814e0e19cc32d2",
     ".gitleaks-baseline.json": "3e15607de046871215a1420a213eda1ef413c38328f8acc1d1701475cdc5b4b4",
