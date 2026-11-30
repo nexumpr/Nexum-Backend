@@ -565,6 +565,23 @@ variable "redis_aplicar_inmediatamente" {
   default     = false
 }
 
+variable "redis_num_nodos" {
+  description = "Nodos de caché (primario incluido). 1 = topología I-050 desplegada; 2 = primario + réplica y exige redis_habilitar_ha=true"
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.redis_num_nodos == 1 || var.redis_num_nodos == 2
+    error_message = "redis_num_nodos sólo admite 1 (I-050) o 2 (HA con réplica); más réplicas exigen recotización y Gate propios."
+  }
+}
+
+variable "redis_habilitar_failover" {
+  description = "Failover automático de ElastiCache; el módulo exige true cuando redis_habilitar_ha=true"
+  type        = bool
+  default     = false
+}
+
 variable "redis_horas_proyeccion_ha" {
   description = "Horas del periodo a cubrir por el incremento (432 h = 18 días del 2026-11-30 al 2026-12-18); obligatorio con HA"
   type        = number
