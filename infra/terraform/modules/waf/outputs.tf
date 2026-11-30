@@ -23,6 +23,11 @@ output "modo" {
   value       = var.modo
 }
 
+output "modos_efectivos" {
+  description = "Modo EFECTIVO por regla tras heredar var.modo; fuente de verdad de Block parcial"
+  value       = local.modo_efectivo
+}
+
 output "rate_limit" {
   description = "Umbral de peticiones por IP y ventana de 5 minutos"
   value = {

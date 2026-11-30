@@ -238,6 +238,9 @@ module "waf" {
   scope                  = var.waf_scope
   region_global          = "us-east-1"
   modo                   = var.waf_modo
+  modo_rate_limit        = var.waf_modo_rate_limit
+  modo_common            = var.waf_modo_common
+  modo_bad_inputs        = var.waf_modo_bad_inputs
   rate_limit             = var.waf_rate_limit
   forwarded_ip_header    = var.waf_forwarded_ip_header
   fallback_behavior      = var.waf_fallback_behavior
@@ -248,15 +251,16 @@ module "waf" {
 output "waf" {
   description = "WebACL declarada (no aplicada), reglas, modo y logging"
   value = {
-    arn        = module.waf.arn
-    name       = module.waf.name
-    scope      = module.waf.scope
-    modo       = module.waf.modo
-    reglas     = module.waf.reglas
-    rate_limit = module.waf.rate_limit
-    logging    = module.waf.logging
-    estado     = module.waf.estado
-    asociacion = var.waf_scope == "CLOUDFRONT" ? "web_acl_id de la distribucion" : "aws_wafv2_web_acl_association sobre el ALB"
+    arn             = module.waf.arn
+    name            = module.waf.name
+    scope           = module.waf.scope
+    modo            = module.waf.modo
+    modos_efectivos = module.waf.modos_efectivos
+    reglas          = module.waf.reglas
+    rate_limit      = module.waf.rate_limit
+    logging         = module.waf.logging
+    estado          = module.waf.estado
+    asociacion      = var.waf_scope == "CLOUDFRONT" ? "web_acl_id de la distribucion" : "aws_wafv2_web_acl_association sobre el ALB"
   }
 }
 

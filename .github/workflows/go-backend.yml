@@ -134,10 +134,10 @@ jobs:
         run: |
           go test ./tests/unit/transport -run '^$' -fuzz '^FuzzBindJSON$' -fuzztime 20s
 
-      - name: Cobertura del dominio (umbral 80%)
+      - name: Cobertura del dominio (umbral 90%)
         run: |
           go test ./tests/... -coverpkg=all -coverprofile=coverage.out -count=1 -timeout 600s
-          python3 herramientas/cobertura_dominio.py coverage.out --umbral 80
+          python3 herramientas/cobertura_dominio.py coverage.out --umbral 90
 
       - name: Publicar cobertura
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -339,6 +339,17 @@ jobs:
 
       - name: Pruebas de contrato Terraform e IaC
         run: python3 -m unittest discover -s tests/infra/terraform
+
+      # H09-90 §5: matriz de modos WAF con Terraform real y providers simulados.
+      # Demuestra herencia (null -> var.modo), rechazo de valores invalidos y
+      # Block independiente por regla. No consulta AWS ni requiere credenciales.
+      - name: Matriz de modos WAF (terraform test)
+        working-directory: tests/fixtures/terraform/waf_modos
+        env:
+          TF_DATA_DIR: ${{ runner.temp }}/tf-waf-modos
+        run: |
+          terraform init -backend=false -input=false
+          terraform test
 
       - name: Regresion FinOps de infraestructura
         run: python3 -m unittest discover -s tests/infra/finops
