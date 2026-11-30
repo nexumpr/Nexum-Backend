@@ -90,16 +90,19 @@ locals {
 # Guardas evaluadas por Terraform (no por `validate`, que no ejecuta preconditions).
 resource "terraform_data" "validacion_waf" {
   input = {
-    scope              = var.scope
-    modo               = var.modo
-    modo_efectivo      = local.modo_efectivo
-    rate_limit_bloquea = var.waf_rate_limit_bloquea
-    rate_limit         = var.rate_limit
-    region_global      = var.region_global
-    logging            = var.habilitar_logging
-    forwarded          = var.forwarded_ip_header
-    fallback           = var.fallback_behavior
-    habilitar          = var.habilitar
+    scope         = var.scope
+    modo          = var.modo
+    modo_efectivo = local.modo_efectivo
+    # `waf_rate_limit_bloquea` NO forma parte del input a proposito: el
+    # interruptor ya se valida en la precondition y en `local.modo_rate_limit`.
+    # Incluirlo aqui generaba un update local de `terraform_data` en el primer
+    # plan tras fusionar el soporte (ruido ajeno a la release y al WAF real).
+    rate_limit    = var.rate_limit
+    region_global = var.region_global
+    logging       = var.habilitar_logging
+    forwarded     = var.forwarded_ip_header
+    fallback      = var.fallback_behavior
+    habilitar     = var.habilitar
   }
 
   lifecycle {

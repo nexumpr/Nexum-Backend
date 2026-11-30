@@ -68,7 +68,11 @@ CLAVE_CREDENCIAL = "redis_password" + "_aplicacion"
 BASE_OBLIGATORIA = {
     "desplegar_aplicacion": r"^\s*desplegar_aplicacion\s*=\s*true\s*$",
     "principal_operador_arn": r"^\s*principal_operador_arn\s*=\s*\"arn:aws:iam::\d{12}:role/.+\"\s*$",
-    CLAVE_CREDENCIAL: r"^\s*redis_password_aplicacion\s*=\s*\".+\"\s*$",
+    # Fase D H09: la base puede declarar el singular heredado VACIO para retirar
+    # la credencial antigua. En ese caso el release DEBE declarar la lista con
+    # 1-2 credenciales (se comprueba abajo). Un singular no vacio conserva el
+    # contrato anterior y sigue prohibido repetirlo en el release.
+    CLAVE_CREDENCIAL: r"^\s*redis_password_aplicacion\s*=\s*(\"\"|\".+\")\s*$",
 }
 
 RELEASE_OBLIGATORIA = {
@@ -140,6 +144,31 @@ def verificar_contexto(
     for nombre, patron in BASE_OBLIGATORIA.items():
         if nombre != "desplegar_aplicacion" and re.search(rf"^\s*{nombre}\s*=", texto_release, re.MULTILINE):
             errores.append(f"RELEASE_REDEFINE_{nombre.upper()}: el release no debe repetir variables de la base")
+
+    # Fase D: si la base vacia el singular, la lista del release es obligatoria.
+    # Esto NO relaja la prohibicion de redefinir la base: el release sigue sin
+    # poder declarar `redis_password_aplicacion`; solo aporta la lista.
+    singular_vacio = bool(
+        re.search(r'^\s*redis_password_aplicacion\s*=\s*""\s*$', texto_base, re.MULTILINE)
+    )
+    if singular_vacio:
+        m = re.search(
+            r"^\s*redis_passwords_aplicacion\s*=\s*\[(.*?)\]\s*$",
+            texto_release,
+            re.MULTILINE | re.DOTALL,
+        )
+        if not m:
+            errores.append(
+                "BASE_SINGULAR_VACIO_SIN_LISTA: la base vacio redis_password_aplicacion "
+                "y el release no declara redis_passwords_aplicacion"
+            )
+        else:
+            items = re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))
+            if not 1 <= len(items) <= 2:
+                errores.append(
+                    f"BASE_SINGULAR_VACIO_LISTA_INVALIDA: {len(items)} credencial(es); "
+                    "se exigen 1 o 2 (limite de ElastiCache)"
+                )
 
     # Entorno: TF_VAR_*, TF_CLI_ARGS* y workspace alteran el plan efectivo.
     for clave in os.environ:
