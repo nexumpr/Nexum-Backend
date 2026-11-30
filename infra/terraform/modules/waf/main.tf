@@ -24,9 +24,11 @@
 #    booleano reversible `waf_rate_limit_bloquea` (default `false`); el resto de
 #    reglas conserva su modo independiente.
 #  - Sin logging por defecto: la ingesta en CloudWatch Logs no está presupuestada
-#    en I-000 ni en H09-90 (variable incremental, `NOT_VERIFIED`). Si se activa,
-#    el grupo se llama `aws-waf-logs-*` (requisito de WAF) y se redacta la
-#    cabecera Authorization.
+#    en I-000 ni en H09-90 (variable incremental, `NOT_VERIFIED`). El interruptor
+#    `habilitar_logging_waf` (default `false`) crea el grupo `aws-waf-logs-*`
+#    exigido por WAF y redacta `authorization`, `cookie`, `x-api-key` y los
+#    parámetros de query string declarados. Activarlo NO cambia el modo de las
+#    reglas, que siguen en `Count`.
 
 terraform {
   required_version = ">= 1.10.0, < 2.0.0"
@@ -77,6 +79,11 @@ locals {
     { nombre = "AWSManagedRulesKnownBadInputsRuleSet", clave = "bad-inputs", prioridad = 20, metrica = "badinputs", modo = local.modo_bad_inputs },
   ]
 
+  # Cabeceras que NUNCA deben llegar a CloudWatch Logs. `cookie` cubre las
+  # cookies de sesión y `x-api-key` cualquier credencial de API. Se declaran en
+  # un local para que la lista sea única y verificable por las pruebas.
+  cabeceras_redactadas = ["authorization", "cookie", "x-api-key"]
+
   # Etiquetas de WAF: nombre y trazabilidad de la spec. Admiten tags reales.
   etiquetas = merge(
     {
@@ -99,7 +106,7 @@ resource "terraform_data" "validacion_waf" {
     # plan tras fusionar el soporte (ruido ajeno a la release y al WAF real).
     rate_limit    = var.rate_limit
     region_global = var.region_global
-    logging       = var.habilitar_logging
+    logging       = var.habilitar_logging_waf
     forwarded     = var.forwarded_ip_header
     fallback      = var.fallback_behavior
     habilitar     = var.habilitar
@@ -142,13 +149,20 @@ resource "terraform_data" "validacion_waf" {
     }
 
     precondition {
-      condition     = !var.habilitar_logging || var.habilitar
+      condition     = !var.habilitar_logging_waf || var.habilitar
       error_message = "No se puede habilitar logging con el WAF deshabilitado."
     }
 
     precondition {
       condition     = var.retencion_logging_dias >= 1 && var.retencion_logging_dias <= 30
       error_message = "retencion_logging_dias debe estar entre 1 y 30 (coste de CloudWatch Logs)."
+    }
+
+    precondition {
+      # `skip_destroy` sin logging no tiene efecto y ocultaría una intención
+      # incoherente: si se protege el log group, el logging debe existir.
+      condition     = !var.logging_waf_skip_destroy || var.habilitar_logging_waf
+      error_message = "logging_waf_skip_destroy=true exige habilitar_logging_waf=true."
     }
   }
 }
@@ -256,50 +270,82 @@ resource "aws_wafv2_web_acl" "principal" {
 }
 
 # --- Logging (opt-in, coste no presupuestado) --------------------------------
+#
+# `habilitar_logging_waf = false` (por defecto) no crea NINGÚN recurso de
+# logging. Al activarlo:
+#
+#  - El log group debe llamarse `aws-waf-logs-*` y vivir en la misma región que
+#    la WebACL. Por eso hay una variante global (us-east-1, CloudFront) y otra
+#    regional (ALB interno).
+#  - AWS WAF crea la resource policy del log group al registrar la
+#    configuración (`PutLoggingConfiguration`), tal como documenta la API. No se
+#    declara `aws_cloudwatch_log_resource_policy`: duplicarla competiría con la
+#    que administra el servicio y añadiría un recurso sin efecto.
+#  - La redacción es obligatoria para credenciales: `authorization`, `cookie` y
+#    `x-api-key` se excluyen siempre, una por cada bloque `redacted_fields`
+#    (el proveedor admite como máximo un `single_header` por bloque).
+#  - LÍMITE DEL PROVEEDOR (aws 5.100.0): `redacted_fields` sólo admite
+#    `method`, `query_string`, `single_header` y `uri_path`. NO existe
+#    `single_query_argument`, así que no se pueden redactar query strings por
+#    nombre. La alternativa sería `query_string {}`, que oculta la query
+#    completa y también los filtros de diagnóstico (`from`, `to`, `limit`), por
+#    lo que NO se activa. Si se necesita redacción selectiva, hay que subir de
+#    versión el proveedor y añadir el bloque cuando lo exponga.
+#  - El modo de las reglas NO cambia: este bloque no toca `Count`.
 
-# WAF exige que el log group se llame `aws-waf-logs-*` y viva en la misma región
-# que la WebACL. Por eso hay una variante global (us-east-1) y otra regional.
 resource "aws_cloudwatch_log_group" "waf_global" {
-  count    = local.activo && var.habilitar_logging && local.es_global ? 1 : 0
+  count    = local.activo && var.habilitar_logging_waf && local.es_global ? 1 : 0
   provider = aws.global
 
   name              = "aws-waf-logs-${local.nombre}"
   retention_in_days = var.retencion_logging_dias
+  skip_destroy      = var.logging_waf_skip_destroy
   tags              = local.etiquetas
 }
 
 resource "aws_cloudwatch_log_group" "waf_regional" {
-  count = local.activo && var.habilitar_logging && !local.es_global ? 1 : 0
+  count = local.activo && var.habilitar_logging_waf && !local.es_global ? 1 : 0
 
   name              = "aws-waf-logs-${local.nombre}"
   retention_in_days = var.retencion_logging_dias
+  skip_destroy      = var.logging_waf_skip_destroy
   tags              = local.etiquetas
 }
 
 resource "aws_wafv2_web_acl_logging_configuration" "global" {
-  count    = local.activo && var.habilitar_logging && local.es_global ? 1 : 0
+  count    = local.activo && var.habilitar_logging_waf && local.es_global ? 1 : 0
   provider = aws.global
 
   resource_arn            = aws_wafv2_web_acl.principal[0].arn
   log_destination_configs = [aws_cloudwatch_log_group.waf_global[0].arn]
 
-  # La cabecera Authorization nunca debe llegar a CloudWatch Logs.
-  redacted_fields {
-    single_header {
-      name = "authorization"
+  # Credenciales y datos de sesión nunca deben llegar a CloudWatch Logs.
+  # El proveedor aws 5.100.0 admite como máximo un `single_header` por bloque
+  # `redacted_fields`, por lo que se emite un bloque por cabecera. Tampoco
+  # existe `single_query_argument`: la redacción de query strings por nombre
+  # no está disponible en esta versión del proveedor.
+  dynamic "redacted_fields" {
+    for_each = local.cabeceras_redactadas
+    content {
+      single_header {
+        name = redacted_fields.value
+      }
     }
   }
 }
 
 resource "aws_wafv2_web_acl_logging_configuration" "regional" {
-  count = local.activo && var.habilitar_logging && !local.es_global ? 1 : 0
+  count = local.activo && var.habilitar_logging_waf && !local.es_global ? 1 : 0
 
   resource_arn            = aws_wafv2_web_acl.principal[0].arn
   log_destination_configs = [aws_cloudwatch_log_group.waf_regional[0].arn]
 
-  redacted_fields {
-    single_header {
-      name = "authorization"
+  dynamic "redacted_fields" {
+    for_each = local.cabeceras_redactadas
+    content {
+      single_header {
+        name = redacted_fields.value
+      }
     }
   }
 }

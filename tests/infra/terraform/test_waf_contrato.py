@@ -205,12 +205,15 @@ class ModuloWaf(unittest.TestCase):
             self.assertIn("var.muestrear_solicitudes", vis)
 
     def test_logging_deshabilitado_por_defecto_y_redactado(self) -> None:
-        self.assertRegex(self.variables["habilitar_logging"], r"default\s*=\s*false")
+        self.assertRegex(self.variables["habilitar_logging_waf"], r"default\s*=\s*false")
         self.assertIn('name              = "aws-waf-logs-${local.nombre}"', self.main)
         for tipo, nombre in (("aws_wafv2_web_acl_logging_configuration", "global"), ("aws_wafv2_web_acl_logging_configuration", "regional")):
             cuerpo = self.recursos[(tipo, nombre)]
-            self.assertIn('name = "authorization"', cuerpo)
-            self.assertIn("var.habilitar_logging", cuerpo)
+            self.assertIn("local.cabeceras_redactadas", cuerpo)
+            # aws 5.100.0 no expone `single_query_argument`: la query no se
+            # redacta por nombre y la limitacion queda declarada.
+            self.assertIn("single_query_argument", self.main)
+            self.assertIn("var.habilitar_logging_waf", cuerpo)
 
     def test_input_no_incluye_interruptor_para_no_generar_diff_local(self) -> None:
         """El interruptor no debe entrar en el input de terraform_data.
@@ -363,13 +366,17 @@ class OverridesWafEnElEntorno(unittest.TestCase):
 
     def test_entorno_pasa_los_tres_overrides_al_modulo(self) -> None:
         modulo = self.main.split('module "waf"', 1)[1].split("\n}", 1)[0]
+        # `terraform fmt` realinea el bloque al anadir claves mas largas, asi que
+        # la asercion tolera cualquier separacion antes del `=`.
         for atributo in (
-            "modo_rate_limit        = var.waf_modo_rate_limit",
-            "modo_common            = var.waf_modo_common",
-            "modo_bad_inputs        = var.waf_modo_bad_inputs",
-            "modo                   = var.waf_modo",
+            "modo_rate_limit",
+            "modo_common",
+            "modo_bad_inputs",
+            "modo",
         ):
-            self.assertIn(atributo, modulo)
+            self.assertRegex(
+                modulo, rf"(?m)^\s*{atributo}\s*=\s*var\.waf_{atributo}\s*$"
+            )
 
     def test_output_del_entorno_expone_modos_efectivos(self) -> None:
         self.assertIn("modos_efectivos = module.waf.modos_efectivos", self.main)
@@ -434,7 +441,9 @@ class RateLimitBlockReversible(unittest.TestCase):
         self.assertIn("type        = bool", texto)
         self.assertIn("default     = false", texto)
         modulo = bloque(self.env_main, 'module "waf"')
-        self.assertIn("waf_rate_limit_bloquea = var.waf_rate_limit_bloquea", modulo)
+        self.assertRegex(
+            modulo, r"(?m)^\s*waf_rate_limit_bloquea\s*=\s*var\.waf_rate_limit_bloquea\s*$"
+        )
 
     def test_precedencia_del_interruptor(self) -> None:
         self.assertIn(
