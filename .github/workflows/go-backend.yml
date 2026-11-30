@@ -196,10 +196,10 @@ jobs:
           python3 herramientas/verificar_fixture_gosec.py gosec-fixture.txt "$RC"
 
       - name: Cadena de suministro de workflows (SHA40 y permisos)
-        run: python3 herramientas/verificar_cadena_suministro_ci.py --json cadena-suministro-ci.json
+        run: python3 herramientas/verificar_cadena_suministro_ci.py --json > cadena-suministro-ci.json
 
       - name: Dependencias Python fijadas (requirements-ci)
-        run: python3 herramientas/verificar_dependencias_python.py --json dependencias-python.json
+        run: python3 herramientas/verificar_dependencias_python.py --json > dependencias-python.json
 
       - name: pip-audit de dependencias Python (falla cerrado)
         run: |
