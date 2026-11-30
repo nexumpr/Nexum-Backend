@@ -86,3 +86,16 @@ VPC Origin → ALB interno HTTP:80 → 2 instancias Go. **No** autoriza Terrafor
 - **E015 y E070: `NO_CONFORME_SEMANTICA`** por contenido publicado; requieren correccion y Gate propios, no se corrigen en el PR documental.
 - SES: E005/E010 `PARTIAL_SES`; E006/E011 flujo propio verificado. Recepcion en buzon no verificada.
 - Sin cambios en v0.19.2, LT v17, ASG 2/2/2, 2/2 targets, E014 PURGED, codigo, OpenAPI, Terraform, IAM, CI/CD, SES ni AWS. Oleada 4 no autorizada.
+
+## H09-90+ — KMS/SNS corregido, tag/Release y guardia de planificación (2026-11-30)
+
+- **PR #176 MERGED**: HEAD `641804d331c1d097a835bb481b9f3e3dd90237ab` → `main` **`7724ca92fab87dad5889d63c64582235815a5d6b`**. CI de main: Go `46332043416` SUCCESS · SDD `46332043404` SUCCESS.
+- **KMS/SNS aplicado en AWS**: plan SHA-256 `8A1239C7041AF3F8C8C42993281311F90F60EF4201F1362B79E9B1B3C65EC5A5`; **0 added, 3 changed, 0 destroyed**. `CloudWatchCifraMensajesDeAlarma` pasa a `["kms:GenerateDataKey*", "kms:Decrypt"]` con condiciones y SIDs idénticos. WAF solo cambió `description`; las tres reglas siguen en **Count**.
+- **SNS end-to-end PASS**: `INSUFFICIENT_DATA→OK` 01:12:33Z; `OK→ALARM` 01:13:33Z; `Successfully executed action arn:aws:sns:...` (`actionState=Succeeded`, `error=null`). Contraste 2026-11-29T23:50:33Z: `Failed ... does not have authorization to access the SNS topic encryption key`. **Recepción en Gmail confirmada por el responsable**.
+- **Tag y GitHub Release**: `v0.22.1+eb77efa67bcf` → `745dc0daef038049279f82d4de254ed1066b7455` → commit runtime `eb77efa67bcfacc6d848d17e313e8d1995628fdd`; binario 23 548 183 B `8D700515…78F3D`, unidad 1 697 B `16E0DBAA…56E94`, `binario.sha256`, SBOM.
+- **Incidente credencial Redis**: contención aplicada (Git sin coincidencias; custodia con herencia bloqueada). Exposición local en `fase-base.tfvars` y cinco JSON de planes. **Rotación pendiente de Gates**; el incidente no se declara cerrado.
+- **Guardia de planificación (PR #177)**: `herramientas/verificar_plan_h09.py`, fallo cerrado A–F, 58 pruebas; acepta el plan real aplicado (136 recursos, 133 no-op, 3 update) y rechaza el destructivo. `gitleaks` → `no leaks found` (611 commits).
+- **FinOps**: `FREE`/`ACTIVE`, 113.553507 USD, 3.408 USD/día implicado, saldo proyectado ≈52.21 USD al 18-dic (reserva de 25 USD cubierta).
+- **WAF**: se mantiene **Count**; sin logging, 0 `CountedRequests`, una sola IP en las muestras. Limitación registrada, no maquillada.
+- **Pendiente real**: merge de #177 bajo Gate por SHA, cleanup de la alarma temporal y de los JSON (permiso denegado), rotación Redis en sus fases, reconciliación de atestación y documentación final.
+
