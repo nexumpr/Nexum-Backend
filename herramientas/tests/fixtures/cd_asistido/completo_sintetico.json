@@ -1,0 +1,48 @@
+{
+  "release_id": "v0.0.0+0123456789ab",
+  "commit_runtime": "0123456789abcdef0123456789abcdef01234567",
+  "ci_run_id": 11111111,
+  "workflow_productor": ".github/workflows/go-backend.yml",
+  "binario": {
+    "nombre": "nexum-backend-linux-arm64",
+    "bytes": 1000,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "sbom": {
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "tag_anotado": "v0.0.0+0123456789ab",
+  "github_release": "https://github.com/nexumpr/Nexum-Backend/releases/tag/v0.0.0%2B0123456789ab",
+  "autorizacion_humana": {
+    "frase": "APRUEBO_APPLY_PRUEBA_SHA256_AAAA",
+    "sha40": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "plan": {
+    "archivo": "h09-prueba.tfplan",
+    "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "recursos": 4,
+    "resumen": "recursos=4 (update=4)"
+  },
+  "guardia": {
+    "resultado": "PLAN_ACEPTADO",
+    "codigo": 0
+  },
+  "apply": {
+    "resultado": "APLICADO",
+    "cambios": 4
+  },
+  "verificacion_post": {
+    "http": 200,
+    "instancias": 2,
+    "targets": 2
+  },
+  "rollback": {
+    "release_previo": "v0.0.0+ba9876543210",
+    "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "cd_automatico": false,
+  "oidc": {
+    "disponible": false,
+    "motivo": "SCP p-ys0pa0u8 deniega iam:CreateOpenIDConnectProvider"
+  }
+}
