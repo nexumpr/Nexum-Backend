@@ -329,10 +329,10 @@ func traceID(r *http.Request) string {
 			return span.RequestID
 		}
 	}
-	if id := strings.TrimSpace(r.Header.Get(telemetry.RequestIDHeader)); id != "" {
+	if id := telemetry.SanitizeRequestID(r.Header.Get(telemetry.RequestIDHeader)); id != "" {
 		return id
 	}
-	if id := strings.TrimSpace(r.Header.Get("X-Trace-ID")); id != "" {
+	if id := telemetry.SanitizeRequestID(r.Header.Get("X-Trace-ID")); id != "" {
 		return id
 	}
 	return ""

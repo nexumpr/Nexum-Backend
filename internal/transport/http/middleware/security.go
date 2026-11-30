@@ -12,6 +12,10 @@ func SecurityHeaders(tlsEnabled bool) Middleware {
 			h.Set("X-XSS-Protection", "0")
 			h.Set("Cache-Control", "no-store, no-cache, must-revalidate")
 			h.Set("Pragma", "no-cache")
+			// La API solo devuelve JSON: se niega cualquier carga o marco.
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()")
 
 			if tlsEnabled {
 				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")

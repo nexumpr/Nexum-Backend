@@ -19,6 +19,7 @@ type ServerConfig struct {
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 	MaxBodyBytes      int64
+	MaxHeaderBytes    int
 	EnableTLS         bool
 	CORSOptions       middleware.CORSOptions
 	RateLimitMaxReq   int
@@ -37,6 +38,7 @@ func DefaultServerConfig() ServerConfig {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxBodyBytes:      1048576, // 1 MiB
+		MaxHeaderBytes:    65536,   // 64 KiB: JWT y cabeceras de traza caben con holgura
 		EnableTLS:         false,
 		CORSOptions:       middleware.DefaultCORSOptions(),
 		RateLimitMaxReq:   100,
@@ -78,6 +80,13 @@ func NewHTTPServer(cfg ServerConfig, router *Router, logger *slog.Logger) *HTTPS
 		middleware.CORS(cfg.CORSOptions),
 	)
 
+	// Un valor no positivo delegaría en el default de Go (1 MiB); se fija el
+	// límite endurecido del proyecto también para configuraciones parciales.
+	maxHeaderBytes := cfg.MaxHeaderBytes
+	if maxHeaderBytes <= 0 {
+		maxHeaderBytes = DefaultServerConfig().MaxHeaderBytes
+	}
+
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	srv := &http.Server{
 		Addr:              addr,
@@ -86,6 +95,7 @@ func NewHTTPServer(cfg ServerConfig, router *Router, logger *slog.Logger) *HTTPS
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
 
 	return &HTTPServer{
