@@ -212,6 +212,20 @@ class ModuloWaf(unittest.TestCase):
             self.assertIn('name = "authorization"', cuerpo)
             self.assertIn("var.habilitar_logging", cuerpo)
 
+    def test_input_no_incluye_interruptor_para_no_generar_diff_local(self) -> None:
+        """El interruptor no debe entrar en el input de terraform_data.
+
+        Si entra, el primer plan tras fusionar el soporte propone un update
+        local ajeno a la release (observado en Fase D). La variable sigue
+        validada por la precondition y por `local.modo_rate_limit`.
+        """
+        cuerpo = self.recursos[("terraform_data", "validacion_waf")]
+        self.assertNotIn("rate_limit_bloquea =", cuerpo)
+        self.assertIn(
+            'var.waf_rate_limit_bloquea ? "block" : coalesce(var.modo_rate_limit, var.modo)',
+            self.main,
+        )
+
     def test_preconditions_de_seguridad(self) -> None:
         cuerpo = self.recursos[("terraform_data", "validacion_waf")]
         self.assertIn('contains(["CLOUDFRONT", "REGIONAL"], var.scope)', cuerpo)
