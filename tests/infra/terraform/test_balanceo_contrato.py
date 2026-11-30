@@ -324,8 +324,8 @@ class CloudFront(unittest.TestCase):
         self.assertEqual(atributos(distribucion).get("web_acl_id"), "var.web_acl_arn")
         modulos = RAIZ / "infra" / "terraform" / "modules"
         waf_main = _leer(modulos / "waf" / "main.tf")
-        self.assertIn("var.habilitar_logging", waf_main)
-        self.assertRegex(_leer(modulos / "waf" / "variables.tf"), r'variable "habilitar_logging"[\s\S]*?default\s*=\s*false')
+        self.assertIn("var.habilitar_logging_waf", waf_main)
+        self.assertRegex(_leer(modulos / "waf" / "variables.tf"), r'variable "habilitar_logging_waf"[\s\S]*?default\s*=\s*false')
         self.assertRegex(_leer(ENV / "variables.tf"), r'variable "waf_logging_habilitado"[\s\S]*?default\s*=\s*false')
 
     def test_price_class_barata_por_defecto(self) -> None:

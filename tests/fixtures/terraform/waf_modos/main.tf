@@ -93,7 +93,7 @@ module "waf" {
   rate_limit             = 2000
   forwarded_ip_header    = "X-Forwarded-For"
   fallback_behavior      = "MATCH"
-  habilitar_logging      = false
+  habilitar_logging_waf  = false
 }
 
 output "modos_efectivos" {
