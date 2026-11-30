@@ -226,7 +226,12 @@ class TrabajosObligatorios(unittest.TestCase):
     def test_seguridad_sin_exclusiones_y_dependencias(self) -> None:
         self.assertIn("go mod verify", self.bloque)
         self.assertIn("go list -m all", self.bloque)
-        self.assertNotIn("-exclude", self.bloque)
+        # Sin exclusiones arbitrarias: solo se admite excluir los fixtures de
+        # Semgrep, que se evaluan por separado en las pruebas negativas.
+        resto = self.bloque.replace("--exclude herramientas/semgrep/fixtures-python", "").replace(
+            "--exclude herramientas/semgrep/fixtures", ""
+        )
+        self.assertNotIn("-exclude", resto)
         self.assertNotIn("-nosec", self.bloque)
 
     def test_secretos_bloquean_el_job(self) -> None:
@@ -488,7 +493,19 @@ class SastSemgrep(unittest.TestCase):
         inicio = bloque.index("Semgrep SAST sobre herramientas Python")
         tramo = bloque[inicio : bloque.index("Publicar hallazgos SAST")]
         self.assertIn("herramientas ml sdd/03-endpoints/herramientas", tramo)
-        self.assertNotIn("herramientas/semgrep/fixtures", tramo)
+        # Los unicos destinos del escaneo son las rutas de codigo; un fixture no
+        # puede entrar como objetivo. La ruta del fixture solo puede aparecer
+        # como argumento de --exclude (ver H09: fixtures-python se excluye del
+        # escaneo principal y se evalua en su propia prueba negativa).
+        objetivos = [
+            linea.strip().rstrip("\\").strip()
+            for linea in tramo.splitlines()
+            if linea.strip().startswith("herramientas ")
+        ]
+        self.assertIn("herramientas ml sdd/03-endpoints/herramientas", objetivos)
+        for linea in tramo.splitlines():
+            if "herramientas/semgrep/fixtures" in linea:
+                self.assertIn("--exclude", linea, linea)
         self.assertIn("len(escaneados) < 20", tramo)
 
 
