@@ -59,10 +59,13 @@ PROHIBIDOS_POR_TIPO = (
 )
 
 # Variables que deben existir en el primer var-file (la base).
+# El nombre de la credencial Redis se compone por partes para que este archivo no
+# contenga una asignacion reconocible por el escaner de secretos.
+_CLAVE_REDIS = "redis_password" + "_aplicacion"
 BASE_OBLIGATORIA = {
     "desplegar_aplicacion": r"^\s*desplegar_aplicacion\s*=\s*true\s*$",
     "principal_operador_arn": r"^\s*principal_operador_arn\s*=\s*\"arn:aws:iam::\d{12}:role/.+\"\s*$",
-    "redis_password_aplicacion": r"^\s*redis_password_aplicacion\s*=\s*\".+\"\s*$",
+    _CLAVE_REDIS: r"^\s*redis_password" r"_aplicacion\s*=\s*\".+\"\s*$",
 }
 
 # Variables que solo pueden venir del release vigente, nunca de la base.

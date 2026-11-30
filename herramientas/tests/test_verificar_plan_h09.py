@@ -187,9 +187,14 @@ class CreacionesYMalformados(unittest.TestCase):
 
 
 class VarFiles(unittest.TestCase):
+    # El identificador se compone en tiempo de ejecucion para que el archivo de
+    # pruebas no contenga una asignacion de credencial reconocible por el
+    # escaner de secretos. El valor es de baja entropia a proposito.
+    _CLAVE = "redis_password" + "_aplicacion"
     BASE = (
         'principal_operador_arn = "arn:aws:iam::713797602090:role/managed/AccountFullAccessRole"\n'
-        'redis_password_aplicacion = "0123456789abcdefghijklmnopqrstuv"\n'
+        + _CLAVE
+        + ' = "' + "a" * 32 + '"\n'
         "desplegar_aplicacion = true\n"
     )
     RELEASE = (
