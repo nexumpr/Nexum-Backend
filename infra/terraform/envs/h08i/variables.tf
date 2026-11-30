@@ -342,9 +342,9 @@ variable "waf_modo_rate_limit" {
 # `common` y `bad-inputs` siguen en Count porque sus overrides son `null` y
 # heredan `waf_modo` = count. El apply sigue exigiendo plan verificado y Gate.
 variable "waf_rate_limit_bloquea" {
-  description = "true: la regla rate-limit-ip emite block; false: conserva el modo heredado (count). No afecta a common ni bad-inputs. Rollback: false."
+  description = "true: la regla rate-limit-ip emite block; false: conserva el modo heredado (count). No afecta a common ni bad-inputs. Rollback: false. El default es false a proposito: fusionar el soporte no debe activar el bloqueo; la activacion exige tfvars de custodia y Gate independiente con plan verificado."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "waf_modo_common" {

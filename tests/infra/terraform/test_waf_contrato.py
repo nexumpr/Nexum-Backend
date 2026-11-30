@@ -412,10 +412,13 @@ class RateLimitBlockReversible(unittest.TestCase):
         self.assertIn("type        = bool", texto)
         self.assertIn("default     = false", texto)
 
-    def test_entorno_propone_el_cambio(self) -> None:
+    def test_entorno_no_activa_el_bloqueo_por_defecto(self) -> None:
+        # Fusionar el soporte no debe activar WAF Block: el siguiente plan (por
+        # ejemplo la revocacion de Redis) heredaria el default y cambiaria el
+        # modo efectivo sin Gate propio. La activacion exige tfvars de custodia.
         texto = self.env_variables["waf_rate_limit_bloquea"]
         self.assertIn("type        = bool", texto)
-        self.assertIn("default     = true", texto)
+        self.assertIn("default     = false", texto)
         modulo = bloque(self.env_main, 'module "waf"')
         self.assertIn("waf_rate_limit_bloquea = var.waf_rate_limit_bloquea", modulo)
 
