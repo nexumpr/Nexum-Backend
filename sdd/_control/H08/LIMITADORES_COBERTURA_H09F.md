@@ -4,7 +4,7 @@
 |---|---|
 | Control | Q17 — cuotas por usuario/IP distribuidas, fail-closed en auth, XFF no falsificable |
 | Base | `main` `e81882c` · release `v0.23.0+db129eaa9b99` |
-| Resultado | **75/75 operaciones con control declarado** (64 Bearer + 11 públicas) |
+| Resultado | **75/75 operaciones con control declarado** (62 Bearer + 13 públicas, verificado contra el OpenAPI) |
 
 ## 1. Defecto corregido
 
@@ -31,7 +31,7 @@ de la cadena de autenticación y no veía el `sub`. Se movió al lugar correcto 
 
 | Grupo | Rutas | Control | Límite |
 |---|---:|---|---|
-| Bearer autenticadas | **64** | `LimitarPorUsuario` con clase por dominio (46 previas + 18 corregidas) | por clase, 120/min salvo dominio propio |
+| Bearer autenticadas | **62** | `LimitarPorUsuario` con clase por dominio (44 previas + 18 corregidas) | por clase, 120/min salvo dominio propio |
 | Públicas con cuota propia | 6 | E001 `auth_register`, E002 `auth_login`, E003 `auth_refresh`, E005 `auth_password_forgot`, E006 `auth_password_reset`, E011 `email_verification_confirm` | 5/15 min · 5–10/min · 10/15 min … |
 | Públicas por IP | 4 | E022, E023, E070, E071 (`e022`, `e023`, `public_content`) | por IP |
 | Pública exenta motivada | 1 | E015 aviso de privacidad (contenido estático, sin Redis) | — |
