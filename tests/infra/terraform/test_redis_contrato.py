@@ -49,12 +49,22 @@ class ServicioYTopologia(unittest.TestCase):
         self.assertIn("var.num_nodos == 1", self.vars)
 
     def test_no_se_declara_alta_disponibilidad(self) -> None:
+        """H09: el default sigue siendo 1 nodo sin HA; el output ya no miente.
+
+        La aserción original fijaba `alta_disponibilidad = false` como string.
+        Con la ruta opt-in, el output debe reflejar el flag **y** declarar que no
+        es evidencia AWS; lo que se conserva es el default apagado y que la
+        topología del recurso sigue dependiendo de `var.num_nodos` /
+        `var.habilitar_failover` (mismas expresiones que I-050).
+        """
         grupo = atributos(self.recursos[("aws_elasticache_replication_group", "redis")])
         self.assertEqual(grupo.get("automatic_failover_enabled"), "var.habilitar_failover")
         self.assertEqual(grupo.get("multi_az_enabled"), "var.habilitar_failover")
         self.assertIn("var.habilitar_failover == (var.num_nodos > 1)", self.main)
-        self.assertIn('default     = false', self.vars)
-        self.assertIn("alta_disponibilidad = false", self.outs)
+        self.assertIn("alta_disponibilidad = var.habilitar_ha", self.outs)
+        self.assertIn("verificado_en_aws   = false", self.outs)
+        fragmento = self.vars.split('variable "habilitar_ha"')[1]
+        self.assertIn("default     = false", fragmento.split("variable ")[0])
 
     def test_endpoint_compartido_expuesto(self) -> None:
         self.assertIn("primary_endpoint_address", self.outs)

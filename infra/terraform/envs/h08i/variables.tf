@@ -532,6 +532,85 @@ variable "redis_passwords_aplicacion" {
   }
 }
 
+# --- H09: alta disponibilidad de Redis (opt-in) ------------------------------
+#
+# Todos los valores por defecto reproducen la topología I-050 (1 nodo, sin
+# failover). Con estos defaults el plan es idéntico al desplegado: la HA sólo
+# existe si un Gate humano la autoriza y se pasan los valores del runbook
+# `sdd/_control/H08/REDIS_HA_H09.md`.
+
+variable "redis_habilitar_ha" {
+  description = "Activa la ruta de alta disponibilidad (2 nodos, failover y Multi-AZ). Default false: plan sin cambios"
+  type        = bool
+  default     = false
+}
+
+variable "redis_autorizacion_ha" {
+  description = "Frase del Gate humano (APRUEBO_HA_REDIS_<alcance>); obligatoria si redis_habilitar_ha = true"
+  type        = string
+  default     = ""
+
+  validation {
+    condition = (
+      var.redis_autorizacion_ha == "" ||
+      can(regex("^APRUEBO_HA_REDIS_[A-Za-z0-9_.:-]{8,}$", var.redis_autorizacion_ha))
+    )
+    error_message = "redis_autorizacion_ha debe ser una frase de Gate con formato APRUEBO_HA_REDIS_<alcance>."
+  }
+}
+
+variable "redis_aplicar_inmediatamente" {
+  description = "apply_immediately de ElastiCache; la HA exige true para que la promoción sea verificable en el mismo apply"
+  type        = bool
+  default     = false
+}
+
+variable "redis_horas_proyeccion_ha" {
+  description = "Horas del periodo a cubrir por el incremento (432 h = 18 días del 2026-11-30 al 2026-12-18); obligatorio con HA"
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.redis_horas_proyeccion_ha == null || var.redis_horas_proyeccion_ha > 0
+    error_message = "redis_horas_proyeccion_ha debe ser positiva."
+  }
+}
+
+variable "redis_creditos_disponibles_usd" {
+  description = "Créditos verificados disponibles (lectura read-only del Gate); obligatorio con HA"
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.redis_creditos_disponibles_usd == null || var.redis_creditos_disponibles_usd >= 0
+    error_message = "redis_creditos_disponibles_usd no puede ser negativo."
+  }
+}
+
+variable "redis_reserva_creditos_usd" {
+  description = "Reserva de créditos que debe permanecer intacta tras el incremento"
+  type        = number
+  default     = 25
+}
+
+variable "redis_precio_nodo_hora_usd" {
+  description = "USD/nodo-hora de cache.t4g.micro verificados en el catálogo I-000"
+  type        = number
+  default     = 0.016
+}
+
+variable "redis_gb_interaz_proyectados" {
+  description = "GB inter-AZ proyectados (modelado, no medido)"
+  type        = number
+  default     = 10
+}
+
+variable "redis_precio_interaz_gb_usd" {
+  description = "USD/GB de transferencia regional verificados en el catálogo I-000"
+  type        = number
+  default     = 0.01
+}
+
 # --- I-060: IAM / OIDC ------------------------------------------------------
 
 # La lista efectiva se inyecta desde el tfvars de custodia (fuera del repositorio).
