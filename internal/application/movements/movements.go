@@ -432,6 +432,66 @@ func PayloadHash(cmd CreateCommand) string {
 	return hex.EncodeToString(suma[:])
 }
 
+// PayloadHashV2Prefix versiona el hash de idempotencia v2.
+const PayloadHashV2Prefix = "v2:"
+
+// PayloadHashV2 es el hash de idempotencia v2 del DTO normalizado: serialización canónica,
+// determinista e inequívoca. Cada campo se emite como `<longitud en bytes UTF-8>:<valor>;`, de
+// modo que ningún valor (con '|', ';', ':' o Unicode) puede desplazar la frontera entre campos:
+// ("a|b","c") y ("a","b|c") ya no colisionan como en v1. Cubre todos los campos semánticos
+// (tipo, importe en centavos, divisa, categoría, descripción e instante) y no la clave.
+// El resultado es "v2:" + SHA-256 hex.
+func PayloadHashV2(cmd CreateCommand) string {
+	partes := []string{
+		cmd.Type,
+		strconv.FormatInt(AmountCents(cmd.Amount), 10),
+		cmd.Currency,
+		cmd.CategoryID,
+		cmd.Description,
+		cmd.OccurredAt,
+	}
+	var canonico strings.Builder
+	canonico.WriteString("nexum:movements:create:v2;")
+	for _, parte := range partes {
+		canonico.WriteString(strconv.Itoa(len(parte)))
+		canonico.WriteByte(':')
+		canonico.WriteString(parte)
+		canonico.WriteByte(';')
+	}
+	suma := sha256.Sum256([]byte(canonico.String()))
+	return PayloadHashV2Prefix + hex.EncodeToString(suma[:])
+}
+
+// IdempotencyMatches decide si un registro de idempotencia existente describe la MISMA
+// operación que `write`.
+//
+//   - Registro con hash v2 (`storedV2`): se compara solo v2 (autoritativo, sin colisión).
+//   - Registro legado v1 (sin v2): v1 es necesario pero NO suficiente, porque v1 admite
+//     colisiones. Solo hay replay si el cuerpo almacenado (el 201 original) es JSON
+//     interpretable con `id` y sus campos coinciden con el payload real. Si NO se puede
+//     comprobar la equivalencia (cuerpo vacio, no JSON, truncado, sin `id`, `{}`) el resultado
+//     es "no coincide" y el llamador responde 409 (ErrConflict): falla cerrado, nunca replay
+//     del cuerpo de otra operacion ni 500. Limitacion aceptada: un cuerpo con `id` pero
+//     incompleto tambien da 409 aunque el reintento sea legitimo. No se usa el estado actual de
+//     otros recursos como evidencia del payload historico.
+//   - Si el escritor no aporta v2 (`write.PayloadHashV2 == ""`) se aplica la misma regla v1.
+func IdempotencyMatches(storedV1, storedV2, storedBody string, write CreateWrite) bool {
+	if storedV2 != "" && write.PayloadHashV2 != "" {
+		return storedV2 == write.PayloadHashV2
+	}
+	if storedV1 != write.PayloadHash {
+		return false
+	}
+	var original MovementResponse
+	if json.Unmarshal([]byte(storedBody), &original) != nil || original.ID == "" {
+		return false
+	}
+	actual := NewMovementResponse(write.Movement)
+	return original.Type == actual.Type && original.Amount == actual.Amount &&
+		original.Currency == actual.Currency && original.CategoryID == actual.CategoryID &&
+		original.Description == actual.Description && original.OccurredAt == actual.OccurredAt
+}
+
 // AmountCents convierte el importe canónico del comando a centavos. Un valor no convertible se
 // trata como cero: sólo se invoca con un comando ya normalizado.
 func AmountCents(canonico string) int64 {
