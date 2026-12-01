@@ -178,8 +178,9 @@ if (-not (Get-Command terraform -ErrorAction SilentlyContinue)) { Fallo 'no se e
 $envAbs = (Resolve-Path -LiteralPath $EnvDir).Path
 $argsGuardia = @($guardia, '--productivo', '--tfplan', $planAbs, '--sha-autorizado', $shaActual,
     '--contexto', $VarFileFaseBase, $VarFileRelease, '--env-dir', $envAbs, '--region', $Region)
-foreach ($p in $PermitirRecurso) { $argsGuardia += @('--permitir', $p) }
-foreach ($w in $PermitirWafCambio) { $argsGuardia += @('--permitir-waf-cambio', $w) }
+# Con `pwsh -File` un parametro de tipo arreglo llega como una sola cadena: `;` separa autorizaciones.
+foreach ($p in $PermitirRecurso) { foreach ($q in ($p -split ';')) { if ($q.Trim()) { $argsGuardia += @('--permitir', $q.Trim()) } } }
+foreach ($w in $PermitirWafCambio) { foreach ($q in ($w -split ';')) { if ($q.Trim()) { $argsGuardia += @('--permitir-waf-cambio', $q.Trim()) } } }
 $argsGuardia += @('--max-creates', $MaxCreates)
 
 Write-Host '[1/2] Guardia de planificacion'

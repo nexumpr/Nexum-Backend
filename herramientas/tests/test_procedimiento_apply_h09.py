@@ -105,6 +105,27 @@ class ContratoProcedimiento(unittest.TestCase):
         self.assertNotIn("Get-Content $Base", self.plano)
         self.assertNotIn("Get-Content $Release", self.plano)
 
+    def test_permitir_admite_varias_autorizaciones_separadas_por_punto_y_coma(self) -> None:
+        """Con `pwsh -File` un parametro [string[]] llega como una sola cadena: `;` separa autorizaciones."""
+        import shutil
+        import subprocess
+
+        self.assertIn("-split ';'", self.plano)
+        ps1_apply = RAIZ / "herramientas" / "nexum_apply.ps1"
+        self.assertIn("-split ';'", ps1_apply.read_text(encoding="utf-8"))
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh no disponible")
+        # La misma expresion que usan ambos envoltorios, sobre una entrada de dos autorizaciones y una vacia.
+        codigo = (
+            "$Permitir = @('a.b[0]|create;c.d[0]|create,x;  ;'); $r = @(); "
+            "foreach ($p in $Permitir) { foreach ($q in ($p -split ';')) { if ($q.Trim()) { $r += @('--permitir', $q.Trim()) } } }; "
+            "$r -join '#'"
+        )
+        out = subprocess.run([pwsh, "-NoProfile", "-Command", codigo], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout.strip(), "--permitir#a.b[0]|create#--permitir#c.d[0]|create,x")
+
 
 if __name__ == "__main__":
     unittest.main()
