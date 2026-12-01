@@ -2700,3 +2700,13 @@ FCM E2E real en emulador (push antes de revocar, ninguna entrega posterior por A
 **Pendiente.** Q24 (observacion WAF 24–72 h, sin Block), Q6 grupos B1/B2/C y `state-eb77efa.json` (Gate propio),
 Q20/Q34 (ratificar RTO ≤30 min / RPO ≤15 min; integridad del restore solo parcial), Q19 (cifrado documentado; sin CMK
 salvo DynamoDB con KMS), auditoria independiente OpenCode/DeepSeek (objetivo ≥90/100). No iniciar Android.
+
+**Ampliacion del CHECKPOINT (2026-12-01, tarde).** Ratificados por el administrador RTO <= 30 min y RPO <= 15 min
+(`APRUEBO_OBJETIVOS_RTO_30MIN_RPO_15MIN_H09`; objetivos, no mediciones: RTO observado <= 4 min 45 s, antiguedad del
+punto ~7 min, integridad del restore solo parcial). Q24: log group WAF creado 13:35:13Z (se corrige 13:55Z), primer
+registro 13:40:53Z, 660 registros todos ALLOW y 0 coincidencias Count en la consulta completa; ventana minima de 24 h
+hasta 2026-12-02T13:35Z; WAF sigue en Count. Q19: DynamoDB con clave KMS administrada por AWS (no CMK); aceptacion
+formal preparada y sin ratificar. Q6: inventario y calendario de secretos en `INVENTARIO_SECRETOS_H09.md`; propuesta
+unica de saneamiento B1/B2/C pendiente de Gate. Matriz final 34 controles: conservadora 81.90 (23 PASS / 10 PARTIAL /
+1 FAIL); 86.49 con criterios originales; 90.41 solo con Q17, Q6 y Q19 cerrados (`MATRIZ_AUDITORIA_FINAL_H09.md`).
+El CI de secretos escanea todas las ramas remotas (~660 commits): una rama remota con un falso positivo basta para fallar.

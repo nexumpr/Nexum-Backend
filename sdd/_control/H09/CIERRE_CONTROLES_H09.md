@@ -24,12 +24,16 @@ CI de `main` `2736ad7c91ad` (run 46657174998): `herramientas/mutacion_go.py --um
 | Hoy, release v0.24.0 | `H09-REDIS-ROT-20261130\h09-v0240-lt.tfplan` 302 420 B `349bc1e9534f0eb1e16c19d44f36413b17b6f6f74632edaaddfd50ea90bf1877` (aplicado); `h09-v0240-reconcile.tfplan` 292 560 B `fb8b96ab61799d7100d53629e0ceeb249b87c4b220a727b2df75eff514411780` (No changes) | Retirar al cerrar la auditoría (se necesitan como evidencia hasta entonces) | Bajo | SHA-256 en este documento y en `memoria.md` |
 | Export de estado | `dist\h09\state-eb77efa.json` 368 667 B `53979cb2fb5f6a414c0ccc3279967a903c598d5e66304f97afd44465ddb7c15e` (2026-11-29, de la release v0.22.1) | Decisión aparte: redundante con el estado remoto; retirar tras la auditoría o cifrar con DPAPI | Bajo–medio (contiene estado; no es necesario para rollback) | SHA-256 |
 
+**Comprobación previa (2026-12-01):** (1) el rollback de v0.24.0 usa LT29 y el bundle v4 que existen en AWS y **no** lee estos archivos; (2) ningún plan de B1/B2/C es reutilizable (cada uno exige su SHA-256 exacto y el estado remoto ya cambió); (3) la evidencia de cada aplicación se conserva sanitizada: ruta, bytes, SHA-256 y fecha en este documento (Anexo Q6), más los registros de apply de `evidencias-waf`; (4) el contexto vigente, los bundles, DPAPI, los planes de v0.24.0, `state-eb77efa.json` y el estado remoto **quedan fuera** del Gate.
+**Gate único de saneamiento propuesto (B1 + B2 + C = 13 archivos):** frase `APRUEBO_SANEAMIENTO_Q6_B1_B2_C_H09`.
 **Condiciones del Gate de saneamiento (si se aprueba):** borrado por rutas exactas con verificación previa de SHA-256 (igual que el grupo A), CSV de ejecución, sin tocar el contexto vigente ni `C:\Nexum-Custodia\H09-CERT-V0240` (cuentas sintéticas DPAPI) ni el bundle v5. No se declara «saneamiento integral».
-**Inventario/calendario de secretos pendiente de formalizar:** JWT, cursor, SES, FCM (dueño, fecha de rotación). No se rota nada sin Gate.
+**Inventario y calendario de rotación:** `sdd/_control/H09/INVENTARIO_SECRETOS_H09.md` (JWT, cursor, clave de push, HMAC de login, sello de recuperación, FCM, Redis; SES sin credencial estática). Fechas de última rotación no registradas salvo Redis (2026-11-30). No se rota nada sin Gate.
 
-## Q17 — Cuotas
+## Q17 — Cuotas y XFF
 
-Evidencia en producción durante la certificación: registro 5 solicitudes/15 min por origen (el 6.º → 429), cuota por usuario en E010/E011/E005/E006 (ventana 15 min). Brecha residual: prueba E2E de `X-Forwarded-For` falsificado contra AWS (no ejecutada).
+Evidencia en producción durante la certificación: registro 5 solicitudes/15 min por origen (el 6.º → 429), cuota por usuario en E010/E011/E005/E006 (ventana 15 min). Política de IP en `internal/transport/http/clientip.go`: el último elemento de `X-Forwarded-For` lo añade el ALB, el penúltimo CloudFront con la IP del visor, y los elementos anteriores (controlables) nunca se usan.
+**Comprobación pasiva intentada (2026-12-01):** 3 `GET` al catálogo público (sin XFF, con `X-Forwarded-For: 203.0.113.77` y con una lista falsa): los tres 200. Los logs de aplicación **no registran la IP** (por privacidad), por lo que no se puede demostrar por esta vía que el valor falso se ignora.
+**Prueba mínima propuesta (requiere Gate):** 6 `POST /auth/login` fallidos contra un correo sintético inexistente, cada uno con un `X-Forwarded-For` falso distinto. Si la política es correcta, el 6.º devuelve 429 (límite de login por IP = 5 por ventana de 1 minuto): el valor falso no evita el límite. Efecto: contadores efímeros en Redis y bloqueo de ~60 s de la IP del administrador; sin escrituras en DynamoDB, sin tocar cuotas ni runtime, sin cuentas reales. Riesgo: solo si la IP del administrador es compartida (CGNAT).
 
 ## Q19 — Cifrado (hechos reales, 2026-12-01)
 
@@ -50,8 +54,8 @@ No se introduce CMK, rotación ni reinicios solo para puntuar; requiere aceptaci
 | Antigüedad del punto de recuperación | ≈ 7 min | antigüedad del snapshot; **no** equivale a pérdida de datos |
 | Tabla temporal | eliminada y verificada | acreditado |
 | Integridad del restore | parcial (sin comparación completa de datos) | no declarada completa |
-| Objetivos propuestos | **RTO ≤ 30 min, RPO ≤ 15 min** | propuesta; **pendiente de ratificación humana (Gate)** |
-Evidencia primaria: salida de la ejecución del 2026-12-01 (sesión) y procedimiento `DRILL_RESTORE_PITR.md`; falta una copia sanitizada versionada de la salida del restore.
+| Objetivos operativos | **RTO ≤ 30 min, RPO ≤ 15 min** | **ratificados** por el administrador el 2026-12-01 (`APRUEBO_OBJETIVOS_RTO_30MIN_RPO_15MIN_H09`); son objetivos, no mediciones |
+Evidencia primaria: salida de la ejecución del 2026-12-01 entregada por el administrador (no versionada como archivo; no existe copia en custodia) y procedimiento `DRILL_RESTORE_PITR.md`. **Limitación declarada:** `DRILL_RESTORE_PITR.md` y `MATRIZ_PROTECCION_DATOS.md` conservan el texto histórico «preparado, no ejecutado»; este documento prevalece. Las cifras (RTO ≤ 4 min 45 s, antigüedad ≈ 7 min) provienen de esa salida y no pueden recomprobarse porque la tabla temporal fue eliminada. No se compara integridad, ni se equipara la antigüedad del punto con pérdida de datos.
 
 ## Q21 — Eliminación de cuenta
 
@@ -60,10 +64,18 @@ Ver `EVIDENCIA_CERT_75_V0240.md`. Resumen: sintética A purgada (`PURGED`, 136 r
 ## Q24 — WAF (ventana de observación)
 
 - WebACL `nexum-h08i-api` (CloudFront, us-east-1): `rate-limit-ip` en `Count`; `common` y `bad-inputs` con `OverrideAction=Count`; acción por defecto `Allow`. **Sin Block.**
-- Logging activo desde **2026-12-01T13:55:13Z** (creación del log group `aws-waf-logs-nexum-h08i`, retención 7 d, sin KMS); campos redactados: `QueryString` y 3 cabeceras.
-- Acumulado hasta 19:35Z (≈ 5 h 40 min): **635 peticiones**, todas `ALLOW`; **0** coincidencias de reglas Count (`nonTerminatingMatchingRules`); primera petición registrada 13:40Z.
-- Ventana de 24–72 h: **mínimo 2026-12-02T13:55Z** (24 h); máximo de la ventana 2026-12-04T13:55Z (72 h). Aún no cumplida: **no se declara acreditado**.
-- Block no se activa automáticamente (impacto potencial en Android y redes CGNAT). El PASS pleno del control exige modo bloqueo; con Count la proyección máxima es PARTIAL.
+- **Cronología verificada:** log group `aws-waf-logs-nexum-h08i` creado **2026-12-01T13:35:13Z** (`creationTime` 1796132113762 ms; una versión previa de este documento indicaba 13:55Z por un error de conversión); primer registro 13:40:53Z (posterior a la creación); último registro de la consulta 19:55:25Z. Retención 7 d, sin KMS. Campos redactados: `QueryString` y 3 cabeceras.
+- **Consulta completa** (CloudWatch Logs Insights sobre todo el log group, 660 registros escaneados = todos): 660 `ALLOW` con `terminatingRuleId=Default_Action`; **0** registros con `nonTerminatingMatchingRules` no vacío (verificado con expresión regular sobre el mensaje, que incluye los arreglos por grupo de reglas); los dos grupos administrados y `rate-limit-ip` aparecen evaluados en cada registro, sin coincidencias. Las métricas `AWS/WAFV2` no se usaron (sin datos con las dimensiones consultadas): la afirmación se limita a estos 660 registros.
+- Ventana de 24–72 h: **mínimo 2026-12-02T13:35Z** (24 h); máximo de la ventana 2026-12-04T13:35Z (72 h). Aún no cumplida: **no se declara acreditado**. La observación continúa durante la auditoría.
+- Block no se activa (impacto potencial en Android y redes CGNAT). El PASS pleno del control exige modo bloqueo; con Count la proyección máxima es PARTIAL.
+
+## Q3, Q21 y Q28 — determinación frente a los criterios originales
+
+| Q | Criterio original (corrección en `AUDITORIA…`/`RUTA…`) | Cumplido | No cumplido / limitación | Clasificación |
+|---|---|---|---|---|
+| Q3 | mutación real con umbral y presupuesto en CI sobre `internal/domain/money` | `mutacion_go.py` en CI con umbral 0.8: 5/5 mutantes muertos, `MUTACION_REAL_PASS`; cobertura 92.3 % | solo `money.go` y 5 mutantes; resto de paquetes sin mutar (`BLOCKED_TECNICO_MUTACION`); no es `gremlins` | conservador PARTIAL; PASS por criterio literal (escenario B) a juicio del auditor |
+| Q21 | re-medir `PURGED`, política de backups, ítems históricos, aviso v3 | `PURGED` medido (≈ 3 min 20 s, 136 registros); sesiones, reserva EMAIL, colas, B intacta | sin política formal de backups/PITR para datos purgados; ítems históricos sin puntero solo caducan por TTL; aviso v3 sin revisión legal profesional | PARTIAL |
+| Q28 | aviso v3 publicado con Gate y los 2 escenarios Android pendientes | E015 PASS con SHA-256 aprobado; E059–E063 con FCM real en emulador (push antes de revocar; sin entrega posterior por ADB) | RC≠0 del harness por `PURGED` (E014); E060 sin recibo del receptor FCM automático | conservador PARTIAL; PASS por criterio literal (escenario B) a juicio del auditor |
 
 ## Anexo Q6 — rutas, bytes y SHA-256 completos (grupos B1, B2 y C)
 
