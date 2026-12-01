@@ -4,8 +4,8 @@
 |---|---|
 | Estado | **PROPUESTA_PREPARADA_NO_APROBADA** |
 | Archivo | `internal/application/privacy/aviso_2026_11_v3.txt` |
-| Tamaño | **15 478 bytes** |
-| SHA-256 | **`3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9`** |
+| Tamaño | **15 531 bytes** |
+| SHA-256 | **`248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e`** |
 | Versión propuesta | `2026-11-v3` |
 | `effectiveAt` propuesto | `2026-12-02T00:00:00Z` (no publicado) |
 | Versión activa | `2026-11-v2`; `VersionAviso` **no se tocó** |
@@ -25,7 +25,7 @@
 | e | Datos del responsable y domicilio correctos y autorizados para publicación | El texto de la sección 1 **no se modificó**. No se puede verificar por el agente la exactitud o autorización de datos personales; se deja **PENDIENTE_CONFIRMACION_HUMANA**. No se añadió ningún correo nuevo ni datos del SNS. | **PENDIENTE** |
 | f | Contrato Android y consentimientos históricos conservados | No se modificó OpenAPI, `notice.go`, `notice_test.go` (salvo la prueba de no activación), `aviso_2026_11_v2.txt`, E016/E017 ni el historial de consentimientos. `VersionAviso` sigue `2026-11-v2`. El aviso v3 es un archivo de propuesta embebido solo en pruebas. | **CUMPLIDA** |
 | g | Pruebas de contenido, versionado y compatibilidad | `go test ./internal/application/privacy -count=1 -v` → **PASS** (11 pruebas). `aviso_v3_test.go` cubre hash, tamaño, versión, 17 secciones, FCM factual, PITR 35 d, CloudWatch 7 d, E014/PURGED/90 d, consentimiento sin “datos financieros”, `effectiveAt` propuesto y no activación. `notice_test.go` añade la comprobación de que la v2 sigue vigente y con su hash. No se tocó H06/OpenAPI, por lo que no hay paridad contractual que recalcular. | **CUMPLIDA** |
-| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9`**, 15 478 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
+| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e`**, 15 531 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
 
 ## 2. FCM: mecanismo y red verificados, entrega E2E pendiente
 

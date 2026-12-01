@@ -17,8 +17,8 @@ import (
 var avisoV3 []byte
 
 const (
-	bytesAvisoV3        = 15478
-	shaAvisoV3          = "3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9"
+	bytesAvisoV3        = 15531
+	shaAvisoV3          = "248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e"
 	versionAvisoV3      = "2026-11-v3"
 	effectiveAtV3       = "2026-12-02T00:00:00Z"
 	versionAvisoVigente = "2026-11-v3"

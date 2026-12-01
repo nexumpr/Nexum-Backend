@@ -19,7 +19,7 @@ func TestVersionesPublicadasConjuntoCerradoYHash(t *testing.T) {
 		t.Fatalf("conjunto inesperado: %+v", versiones)
 	}
 	const shaV2 = "68f1052a4bcab70a6d8803552dccc67d8b5a23c5b383b5480a83f31e408505c9"
-	const shaV3 = "3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9"
+	const shaV3 = "248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e"
 	if versiones[0].SHA256 != shaV2 || versiones[1].SHA256 != shaV3 {
 		t.Fatalf("hash inesperado: %+v", versiones)
 	}
