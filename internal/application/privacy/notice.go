@@ -7,15 +7,16 @@ import (
 	"time"
 )
 
-// aviso_2026_11_v2.txt es el contenido íntegro propuesto. El SHA-256 se verifica
-// en las pruebas y debe coincidir con el valor del Gate y de la autorización.
+// aviso_2026_11_v3.txt es el contenido íntegro del aviso vigente. El SHA-256 se
+// verifica en las pruebas y debe coincidir con el valor del Gate y de la
+// autorización humana. aviso_2026_11_v2.txt se conserva como histórico inmutable.
 //
-//go:embed aviso_2026_11_v2.txt
+//go:embed aviso_2026_11_v3.txt
 var contenidoAviso string
 
 const (
 	// VersionAviso es el identificador contractual de la versión.
-	VersionAviso = "2026-11-v2"
+	VersionAviso = "2026-11-v3"
 
 	// URLAnuncio es la URL pública de este endpoint. Mientras la página externa
 	// del equipo de privacidad no tenga contenido consistente, se usa la API para
@@ -34,12 +35,13 @@ const (
 
 	// TextoResumen es el resumen legible que acompaña al contenido íntegro.
 	TextoResumen = "Nexum trata tu nombre, correo y contraseña (hash Argon2id) para autenticarte; " +
-		"tu ingreso base y compromisos declarados para calcular su equivalente mensual; y datos " +
-		"técnicos de sesión para proteger tu cuenta. La infraestructura es AWS us-east-2; no vendemos " +
-		"tus datos ni los cedemos a redes publicitarias. Algunas funciones (movimientos, presupuestos, " +
-		"metas, exportación, eliminación automática, notificaciones y análisis) aún no están disponibles; " +
-		"este aviso se actualizará cuando lo estén. El aviso íntegro, con finalidades, derechos, " +
-		"conservación y versiones, está en el campo content y en la URL de este endpoint."
+		"los datos financieros que declaras (ingreso base, movimientos, pagos recurrentes, metas, " +
+		"aportaciones y presupuestos) para prestarte las funciones que solicitas y calcular totales y " +
+		"resúmenes; y datos técnicos de sesión para proteger tu cuenta. La infraestructura es AWS " +
+		"us-east-2; las notificaciones push usan Firebase Cloud Messaging (Google) solo si las " +
+		"habilitas; no vendemos tus datos ni los cedemos a redes publicitarias. El aviso íntegro, con " +
+		"finalidades, derechos, conservación, eliminación de cuenta y versiones, está en el campo " +
+		"content y en la URL de este endpoint."
 )
 
 // ErrFechaEfectivaNoAprobada indica que falta una fecha de publicación válida.

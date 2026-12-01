@@ -2,6 +2,7 @@ package privacy
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -9,29 +10,42 @@ import (
 	"time"
 )
 
-const shaAvisoPropuesto = "68f1052a4bcab70a6d8803552dccc67d8b5a23c5b383b5480a83f31e408505c9"
+// shaAvisoVigente es el SHA-256 del aviso vigente (2026-11-v3) autorizado por el Gate.
+const (
+	shaAvisoVigente   = "1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538"
+	bytesAvisoVigente = 15251
+	// El aviso 2026-11-v2 queda como histórico inmutable (consentimientos ya aceptados lo citan).
+	shaAvisoV2Historico   = "68f1052a4bcab70a6d8803552dccc67d8b5a23c5b383b5480a83f31e408505c9"
+	bytesAvisoV2Historico = 6761
+)
+
+//go:embed aviso_2026_11_v2.txt
+var avisoV2Historico []byte
 
 func TestAvisoContenidoSHA(t *testing.T) {
 	suma := sha256.Sum256([]byte(Contenido()))
 	obtenido := hex.EncodeToString(suma[:])
-	if obtenido != shaAvisoPropuesto {
+	if obtenido != shaAvisoVigente {
 		t.Fatalf("SHA-256 del aviso no coincide: %s", obtenido)
 	}
-	if len([]byte(Contenido())) != 6761 {
+	if len([]byte(Contenido())) != bytesAvisoVigente {
 		t.Fatalf("bytes del aviso inesperados: %d", len([]byte(Contenido())))
 	}
 }
 
-func TestAvisoV3NoReemplazaAlVigente(t *testing.T) {
-	if VersionAviso != "2026-11-v2" {
-		t.Fatalf("la versión vigente cambió a %q; la v3 requiere Gate", VersionAviso)
+func TestAvisoVigenteEsV3(t *testing.T) {
+	if VersionAviso != "2026-11-v3" {
+		t.Fatalf("la versión vigente es %q; se esperaba 2026-11-v3", VersionAviso)
 	}
-	suma := sha256.Sum256([]byte(Contenido()))
-	if hex.EncodeToString(suma[:]) != shaAvisoPropuesto {
-		t.Fatalf("el contenido vigente (v2) cambió: %x", suma)
+	if !strings.Contains(Contenido(), "Versión: "+VersionAviso) {
+		t.Fatal("el contenido vigente no declara su propia versión")
 	}
-	if len([]byte(Contenido())) != 6761 {
-		t.Fatalf("bytes del contenido vigente inesperados: %d", len([]byte(Contenido())))
+}
+
+func TestAvisoV2HistoricoInmutable(t *testing.T) {
+	suma := sha256.Sum256(avisoV2Historico)
+	if hex.EncodeToString(suma[:]) != shaAvisoV2Historico || len(avisoV2Historico) != bytesAvisoV2Historico {
+		t.Fatalf("el aviso v2 histórico cambió: %x (%d bytes)", suma, len(avisoV2Historico))
 	}
 }
 
@@ -76,7 +90,7 @@ func TestAvisoVigenteConFecha(t *testing.T) {
 	if err != nil {
 		t.Fatalf("con fecha valida no debe fallar: %v", err)
 	}
-	if aviso.Version != "2026-11-v2" || aviso.EffectiveAt.IsZero() {
+	if aviso.Version != "2026-11-v3" || aviso.EffectiveAt.IsZero() {
 		t.Fatalf("cabecera inesperada: %+v", aviso)
 	}
 	if !strings.HasPrefix(aviso.URL, "https://") || !strings.Contains(aviso.URL, "/api/v1/privacy/notices/current") {
@@ -88,8 +102,11 @@ func TestAvisoVigenteConFecha(t *testing.T) {
 	if strings.TrimSpace(aviso.Content) == "" || strings.Contains(aviso.Content, "example.invalid") {
 		t.Fatal("el contenido no puede estar vacío ni usar example.invalid")
 	}
-	if len([]byte(aviso.Content)) != 6761 {
+	if len([]byte(aviso.Content)) != bytesAvisoVigente {
 		t.Fatalf("bytes del contenido inesperados: %d", len([]byte(aviso.Content)))
+	}
+	if strings.Contains(aviso.Text, "aún no están disponibles") {
+		t.Fatal("el resumen no debe declarar no disponibles funciones ya desplegadas")
 	}
 }
 

@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// avisoV3 es la propuesta 2026-11-v3 preparada para el Gate final. No se
-// publica ni se activa: E015 sigue sirviendo 2026-11-v2.
+// avisoV3 es el aviso 2026-11-v3. Su activación en el runtime requiere la
+// autorización humana del contenido y de su SHA-256; la fecha efectiva se
+// fija en el bundle RFC-004 (E015_EFFECTIVE_AT) y no en el código.
 //
 //go:embed aviso_2026_11_v3.txt
 var avisoV3 []byte
@@ -20,7 +21,7 @@ const (
 	shaAvisoV3          = "1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538"
 	versionAvisoV3      = "2026-11-v3"
 	effectiveAtV3       = "2026-12-02T00:00:00Z"
-	versionAvisoVigente = "2026-11-v2"
+	versionAvisoVigente = "2026-11-v3"
 )
 
 func TestAvisoV3Integridad(t *testing.T) {
@@ -96,12 +97,16 @@ func TestAvisoV3ContenidoObligatorio(t *testing.T) {
 	}
 }
 
-func TestAvisoV3NoSeActiva(t *testing.T) {
-	if VersionAviso != versionAvisoVigente {
-		t.Fatalf("VersionAviso cambió a %q; la v3 no debe activarse sin Gate", VersionAviso)
+func TestAvisoV3EsElContenidoVigente(t *testing.T) {
+	if VersionAviso != versionAvisoV3 {
+		t.Fatalf("VersionAviso es %q; se esperaba %q", VersionAviso, versionAvisoV3)
 	}
-	if strings.Contains(Contenido(), versionAvisoV3) {
-		t.Fatal("el contenido vigente no debe ser la v3")
+	if Contenido() != string(avisoV3) {
+		t.Fatal("el contenido servido no es byte a byte el aviso v3 autorizado")
+	}
+	suma := sha256.Sum256([]byte(Contenido()))
+	if hex.EncodeToString(suma[:]) != shaAvisoV3 {
+		t.Fatalf("el SHA-256 servido difiere del autorizado: %x", suma)
 	}
 }
 
