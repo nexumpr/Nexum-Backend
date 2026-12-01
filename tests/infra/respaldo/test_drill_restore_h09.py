@@ -37,11 +37,19 @@ class IdentidadYVentana(unittest.TestCase):
 
     def test_destino_aislado(self) -> None:
         origen = self.datos["tabla_origen"]
-        destino = self.datos["tabla_destino"]
+        destino = self.datos["tabla_destino_ejemplo"]
         self.assertEqual(origen, "NEXUM_CORE_H08I")
         self.assertNotEqual(origen, destino)
         self.assertRegex(destino, self.datos["patron_destino"])
+        self.assertRegex(destino, r"^NEXUM_CORE_RESTORE_[a-z0-9][a-z0-9_-]{3,40}$")
         self.assertNotIn(destino, ("NEXUM_CORE_H08I", "NEXUM_CORE_h08i"))
+
+    def test_destino_generado_no_fijo(self) -> None:
+        self.assertNotIn("tabla_destino", self.datos)
+        self.assertIn("yyyyMMddHHmmss", self.datos["tabla_destino_formato"])
+        for texto in (json.dumps(self.datos), DOC.read_text(encoding="utf-8")):
+            self.assertNotRegex(texto, r"NEXUM_CORE_RESTORE_h09_20261201(?![0-9])")
+            self.assertNotIn("RESTORE_h09f", texto)
 
     def test_ventana_coherente(self) -> None:
         inicio = datetime.strptime(self.datos["ventana"]["inicio_utc"], "%Y-%m-%dT%H:%M:%SZ")
@@ -49,11 +57,29 @@ class IdentidadYVentana(unittest.TestCase):
         self.assertLess(inicio, fin)
         self.assertLessEqual((fin - inicio).total_seconds() / 60, self.datos["ventana"]["duracion_max_min"])
         self.assertEqual(inicio.date(), fin.date())
-        self.assertEqual(self.datos["punto_restauracion_utc"], self.datos["ventana"]["inicio_utc"])
+
+    def test_instante_no_fijo_y_desde_pitr(self) -> None:
+        self.assertNotIn("punto_restauracion_utc", self.datos)
+        instante = self.datos["instante_restauracion"]
+        self.assertIs(instante["fijo"], False)
+        self.assertIn("describe-continuous-backups", instante["fuente"])
+        self.assertIn("LatestRestorableDateTime", instante["regla"])
+        self.assertGreater(instante["margen_s"], 0)
+        self.assertIn("rpo_observado", self.datos["medicion"])
+        self.assertIn("rto_observado", self.datos["medicion"])
+        self.assertEqual(self.datos["medicion"]["ratificacion"], "RTO_RPO_PENDING_HUMAN_APPROVAL")
 
     def test_gate_solicitado(self) -> None:
         self.assertEqual(self.datos["gate_requerido"], "APRUEBO_DRILL_RESTORE_PITR_H09_20261201")
-        self.assertIn("APRUEBO_DRILL_RESTORE_PITR_H09_20261201", DOC.read_text(encoding="utf-8"))
+        texto = DOC.read_text(encoding="utf-8")
+        self.assertIn("APRUEBO_DRILL_RESTORE_PITR_H09_20261201", texto)
+        self.assertNotIn("APRUEBO_COSTE_RESTORE", texto)
+
+    def test_gate_limpieza_separado(self) -> None:
+        self.assertEqual(self.datos["gate_limpieza"], "APRUEBO_LIMPIEZA_RESTORE_PITR_H09_20261201")
+        self.assertNotEqual(self.datos["gate_limpieza"], self.datos["gate_requerido"])
+        self.assertTrue(self.datos["limpieza"]["gate_separado"])
+        self.assertIn(self.datos["gate_limpieza"], DOC.read_text(encoding="utf-8"))
 
 
 class Coste(unittest.TestCase):
@@ -98,12 +124,10 @@ class ComandosSeguros(unittest.TestCase):
         indice_origen = restore.index("--source-table-name") + 1
         indice_destino = restore.index("--target-table-name") + 1
         self.assertEqual(restore[indice_origen], self.datos["tabla_origen"])
-        self.assertEqual(restore[indice_destino], self.datos["tabla_destino"])
+        self.assertEqual(restore[indice_destino], "{DESTINO}")
         self.assertIn("--restore-date-time", restore)
-        self.assertEqual(
-            restore[restore.index("--restore-date-time") + 1],
-            self.datos["punto_restauracion_utc"],
-        )
+        self.assertEqual(restore[restore.index("--restore-date-time") + 1], "{INSTANTE}")
+        self.assertNotRegex(" ".join(restore), r"\d{4}-\d{2}-\d{2}T")
         self.assertIn("--sse-specification-override", restore)
         self.assertIn("--billing-mode-override", restore)
         # Flags inexistentes en restore-table-to-point-in-time (AWS CLI v2).
@@ -131,8 +155,13 @@ class ComandosSeguros(unittest.TestCase):
                     self.assertNotIn(prohibido, [parte.lower() for parte in comando])
         limpieza = self.comandos["limpieza"]
         self.assertIn("delete-table", limpieza)
-        self.assertEqual(limpieza[limpieza.index("--table-name") + 1], self.datos["tabla_destino"])
+        self.assertEqual(limpieza[limpieza.index("--table-name") + 1], "{DESTINO}")
         self.assertNotIn(self.datos["tabla_origen"], limpieza)
+        proteccion = self.comandos["desactivar_proteccion_destino"]
+        self.assertEqual(proteccion[proteccion.index("--table-name") + 1], "{DESTINO}")
+        self.assertNotIn(self.datos["tabla_origen"], proteccion)
+        for nombre in ("etiquetar_destino", "esperar_activa", "consulta_particion_sintetica", "verificar_sse_destino"):
+            self.assertNotIn(self.datos["tabla_origen"], self.comandos[nombre], nombre)
 
     def test_consulta_por_particion(self) -> None:
         consulta = self.comandos["consulta_particion_sintetica"]
@@ -198,7 +227,22 @@ class Prohibiciones(unittest.TestCase):
 
     def test_documento_menciona_cleanup_y_aborto(self) -> None:
         texto = DOC.read_text(encoding="utf-8").lower()
-        for marca in ("cleanup", "aborto", "nexum_core_restore_h09_20261201", "no ejecutado"):
+        for marca in ("cleanup", "aborto", "nexum_core_restore_h09_<yyyymmddhhmmss>", "no ejecutado", "sustituye"):
+            self.assertIn(marca, texto)
+
+
+class UnicoProcedimiento(unittest.TestCase):
+    def test_historico_remite_al_documento_unico(self) -> None:
+        h08 = (RAIZ / "sdd" / "_control" / "H08" / "RESTORE_DRILL_H09F.md").read_text(encoding="utf-8")
+        self.assertIn("SUSTITUIDO POR", h08)
+        self.assertIn("sdd/_control/H09/DRILL_RESTORE_PITR.md", h08)
+        self.assertNotIn("aws dynamodb restore-table-to-point-in-time \\", h08.split("## Historial", 1)[0])
+
+    def test_doc_separa_rto_observado_de_objetivo_y_cita_filas(self) -> None:
+        texto = DOC.read_text(encoding="utf-8")
+        for marca in ("RTO observado", "RPO observado", "RTO_RPO_PENDING_HUMAN_APPROVAL", "Q20", "Q34",
+                      "al menos un drill AWS", "disponibilidad integral", "ResourceNotFoundException",
+                      "protección de eliminación", "NOT_VERIFIED"):
             self.assertIn(marca, texto)
 
 
