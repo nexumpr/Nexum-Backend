@@ -32,6 +32,7 @@ import hashlib
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 # --- Referencias -----------------------------------------------------------------
@@ -61,6 +62,11 @@ CANDIDATOS = [
     r"C:\Nexum-Custodia\H09-90-RELEASE-20261129\*.json",
     r"C:\Nexum-Custodia\H09-REDIS-ROT-20261130\*.tfplan",
     r"C:\Nexum-Custodia\H09-REDIS-ROT-20261130\*.json",
+    r"C:\Nexum-Custodia\H09-90-20261129\*.json",
+    r"C:\Nexum-Custodia\H09-RELEASE-v0230-20261130\*.tfplan",
+    r"C:\Nexum-Custodia\H09-RELEASE-v0230-20261130\*.json",
+    r"C:\Nexum-Custodia\H08I-BOOTSTRAP-20261110\*.tfplan",
+    r"C:\Nexum-Custodia\H08I-BOOTSTRAP-20261110\*.json",
 ]
 
 PATRON_LISTA = re.compile(
@@ -77,6 +83,7 @@ ESTADOS = (
     "LIMPIO",
     "NOT_VERIFIED",
     "REQUIERE_TERRAFORM_SHOW",
+    "SIN_COINCIDENCIA_EN_PLAN",
     "PROTEGIDO",
 )
 
@@ -144,6 +151,15 @@ def sha256(ruta: Path) -> str:
     return h.hexdigest()
 
 
+def _entradas_de_plan(ruta: Path) -> list[bytes] | None:
+    """Contenido descomprimido de cada entrada de un .tfplan (ZIP), solo en memoria; None si no es ZIP."""
+    try:
+        with zipfile.ZipFile(ruta) as z:
+            return [z.read(info) for info in z.infolist() if not info.is_dir()]
+    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+        return None
+
+
 def clasificar(ruta: Path, antigua: str, vigente: str) -> str:
     if ruta.name.lower() in PROTEGIDOS:
         return "PROTEGIDO"
@@ -153,8 +169,22 @@ def clasificar(ruta: Path, antigua: str, vigente: str) -> str:
     except OSError:
         return "NOT_VERIFIED"
     if ruta.suffix.lower() == ".tfplan":
-        # Binario: la busqueda de bytes no es evidencia suficiente.
-        return "REQUIERE_TERRAFORM_SHOW"
+        # Un .tfplan es un ZIP: se buscan las credenciales EN MEMORIA dentro de cada entrada
+        # descomprimida (sin extraer ni imprimir nada). Una coincidencia SI es evidencia de
+        # exposicion; la ausencia NO prueba limpieza (SIN_COINCIDENCIA_EN_PLAN). Si no es un ZIP
+        # legible se conserva REQUIERE_TERRAFORM_SHOW.
+        partes = _entradas_de_plan(ruta)
+        if partes is None:
+            return "REQUIERE_TERRAFORM_SHOW"
+        tiene_a = bool(antigua) and any(antigua.encode() in p for p in partes)
+        tiene_v = bool(vigente) and any(vigente.encode() in p for p in partes)
+        if tiene_a and tiene_v:
+            return ESTADOS_AMBOS
+        if tiene_a:
+            return "CONTIENE_ANTIGUA"
+        if tiene_v:
+            return "CONTIENE_VIGENTE"
+        return "SIN_COINCIDENCIA_EN_PLAN"
     tiene_a = bool(antigua) and antigua.encode() in datos
     tiene_v = bool(vigente) and vigente.encode() in datos
     if tiene_a and tiene_v:
