@@ -2710,3 +2710,9 @@ formal preparada y sin ratificar. Q6: inventario y calendario de secretos en `IN
 unica de saneamiento B1/B2/C pendiente de Gate. Matriz final 34 controles: conservadora 81.90 (23 PASS / 10 PARTIAL /
 1 FAIL); 86.49 con criterios originales; 90.41 solo con Q17, Q6 y Q19 cerrados (`MATRIZ_AUDITORIA_FINAL_H09.md`).
 El CI de secretos escanea todas las ramas remotas (~660 commits): una rama remota con un falso positivo basta para fallar.
+
+**Cierre de Gates (2026-12-01, tarde).** Saneamiento Q6 B1/B2/C ejecutado: 13/13 archivos borrados con SHA-256 verificado
+(CSV en custodia); retenidos los planes de v0.24.0, `state-eb77efa.json`, bundles, DPAPI y contexto vigente. Q17: prueba XFF
+activa (6 logins fallidos sinteticos con XFF falso: 5 x 401 y el 6.o 429), el limite por IP se aplico a la IP real. Q19: aceptacion
+formal del riesgo residual ratificada (sin CMK). Proyeccion no oficial: 82.90 conservadora (24 PASS / 9 PARTIAL / 1 FAIL) y 90.41
+solo si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28.

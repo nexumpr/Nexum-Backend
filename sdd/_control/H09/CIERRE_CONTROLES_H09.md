@@ -25,7 +25,7 @@ CI de `main` `2736ad7c91ad` (run 46657174998): `herramientas/mutacion_go.py --um
 | Export de estado | `dist\h09\state-eb77efa.json` 368 667 B `53979cb2fb5f6a414c0ccc3279967a903c598d5e66304f97afd44465ddb7c15e` (2026-11-29, de la release v0.22.1) | Decisión aparte: redundante con el estado remoto; retirar tras la auditoría o cifrar con DPAPI | Bajo–medio (contiene estado; no es necesario para rollback) | SHA-256 |
 
 **Comprobación previa (2026-12-01):** (1) el rollback de v0.24.0 usa LT29 y el bundle v4 que existen en AWS y **no** lee estos archivos; (2) ningún plan de B1/B2/C es reutilizable (cada uno exige su SHA-256 exacto y el estado remoto ya cambió); (3) la evidencia de cada aplicación se conserva sanitizada: ruta, bytes, SHA-256 y fecha en este documento (Anexo Q6), más los registros de apply de `evidencias-waf`; (4) el contexto vigente, los bundles, DPAPI, los planes de v0.24.0, `state-eb77efa.json` y el estado remoto **quedan fuera** del Gate.
-**Gate único de saneamiento propuesto (B1 + B2 + C = 13 archivos):** frase `APRUEBO_SANEAMIENTO_Q6_B1_B2_C_H09`.
+**Gate único de saneamiento B1 + B2 + C (13 archivos): APROBADO y EJECUTADO el 2026-12-01** (frase `APRUEBO_SANEAMIENTO_Q6_B1_B2_C_H09`): 13/13 `BORRADO` con verificación previa de SHA-256; CSV de evidencia en `C:\Nexum-Custodia\H09-INV\q6-borrado-B1B2C-20261201-141538.csv` (custodia, no versionado). **Retenido a propósito (fuera del Gate):** planes de v0.24.0 (`h09-v0240-lt`, `h09-v0240-reconcile`), `state-eb77efa.json`, bundles, contexto vigente, DPAPI y estado remoto. No se declara saneamiento integral: el export de estado y los dos planes de hoy permanecen hasta cerrar la auditoría.
 **Condiciones del Gate de saneamiento (si se aprueba):** borrado por rutas exactas con verificación previa de SHA-256 (igual que el grupo A), CSV de ejecución, sin tocar el contexto vigente ni `C:\Nexum-Custodia\H09-CERT-V0240` (cuentas sintéticas DPAPI) ni el bundle v5. No se declara «saneamiento integral».
 **Inventario y calendario de rotación:** `sdd/_control/H09/INVENTARIO_SECRETOS_H09.md` (JWT, cursor, clave de push, HMAC de login, sello de recuperación, FCM, Redis; SES sin credencial estática). Fechas de última rotación no registradas salvo Redis (2026-11-30). No se rota nada sin Gate.
 
@@ -33,7 +33,7 @@ CI de `main` `2736ad7c91ad` (run 46657174998): `herramientas/mutacion_go.py --um
 
 Evidencia en producción durante la certificación: registro 5 solicitudes/15 min por origen (el 6.º → 429), cuota por usuario en E010/E011/E005/E006 (ventana 15 min). Política de IP en `internal/transport/http/clientip.go`: el último elemento de `X-Forwarded-For` lo añade el ALB, el penúltimo CloudFront con la IP del visor, y los elementos anteriores (controlables) nunca se usan.
 **Comprobación pasiva intentada (2026-12-01):** 3 `GET` al catálogo público (sin XFF, con `X-Forwarded-For: 203.0.113.77` y con una lista falsa): los tres 200. Los logs de aplicación **no registran la IP** (por privacidad), por lo que no se puede demostrar por esta vía que el valor falso se ignora.
-**Prueba mínima propuesta (requiere Gate):** 6 `POST /auth/login` fallidos contra un correo sintético inexistente, cada uno con un `X-Forwarded-For` falso distinto. Si la política es correcta, el 6.º devuelve 429 (límite de login por IP = 5 por ventana de 1 minuto): el valor falso no evita el límite. Efecto: contadores efímeros en Redis y bloqueo de ~60 s de la IP del administrador; sin escrituras en DynamoDB, sin tocar cuotas ni runtime, sin cuentas reales. Riesgo: solo si la IP del administrador es compartida (CGNAT).
+**Prueba activa ejecutada (2026-12-01, Gate `Autorizo prueba XFF`, una sola vez):** 6 `POST /auth/login` fallidos contra un correo sintético inexistente (`@example.invalid`), cada uno con un `X-Forwarded-For` falso distinto. Resultado: intentos 1–5 → **401**, intento 6 → **429** (20:15:44–46Z). El límite por IP (5 por ventana de 1 minuto; el de correo es 10) se aplicó a la IP real a pesar de los `X-Forwarded-For` falsos: el valor falsificable no evita el límite. Efecto: contadores efímeros en Redis y bloqueo de ~60 s de la IP del administrador; sin DynamoDB, cuotas ni runtime modificados. **Limitación:** valida el limitador de login; las demás rutas comparten la política de IP de `clientip.go` pero no se probaron una a una.
 
 ## Q19 — Cifrado (hechos reales, 2026-12-01)
 
@@ -44,7 +44,7 @@ Evidencia en producción durante la certificación: registro 5 solicitudes/15 mi
 | S3 artefactos y secretos | SSE `AES256` (SSE-S3) | TLS; Block Public Access | administrada por S3 | acreditado |
 | CloudWatch Logs `/nexum/h08i/backend` y `aws-waf-logs-…` | sin KMS; retención 7 d | TLS | — | parcial |
 | Borde CloudFront | — | `MinTLS=TLSv1` (sin dominio/ACM) | — | FAIL (Q23) |
-No se introduce CMK, rotación ni reinicios solo para puntuar; requiere aceptación formal o decisión de coste.
+No se introduce CMK, rotación ni reinicios solo para puntuar. **Aceptación formal del riesgo residual ratificada** por el administrador el 2026-12-01 (`ACEPTO_RIESGO_RESIDUAL_Q19_CIFRADO_AWS_ADMINISTRADO_H09`, ver `ACEPTACION_RIESGO_Q19_H09.md`): el criterio original admite «CMK con rotación o aceptación formal ratificada»; la clasificación se evalúa en el escenario B. No declara cumplimiento regulatorio.
 
 ## Q20 / Q34 — Recuperación ante desastres
 

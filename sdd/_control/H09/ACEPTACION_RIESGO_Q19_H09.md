@@ -1,6 +1,6 @@
-# Aceptación formal de riesgo residual — cifrado administrado por AWS (Q19) — PROPUESTA
+# Aceptación formal de riesgo residual — cifrado administrado por AWS (Q19)
 
-**Estado: preparada, NO ratificada.** Mientras el administrador no la ratifique en el chat, Q19 permanece en **PARTIAL**. No se introduce CMK, rotación, reinicio, coste ni cambio de infraestructura para mejorar la puntuación.
+**Estado: RATIFICADA por el administrador el 2026-12-01** (frase `ACEPTO_RIESGO_RESIDUAL_Q19_CIFRADO_AWS_ADMINISTRADO_H09`, respuesta `ACEPTO_RIESGO_RESIDUAL_Q19` al Gate del chat). No se introduce CMK, rotación, reinicio, coste ni cambio de infraestructura para mejorar la puntuación. La clasificación conservadora sigue siendo **PARTIAL** (no hay CMK); por el criterio original (que admite aceptación formal) se evalúa **PASS** en el escenario B, a juicio del auditor.
 
 ## Hechos verificados (2026-12-01)
 
@@ -29,5 +29,5 @@ Reevaluar antes de manejar datos financieros reales de producción a gran escala
 
 ## Ratificación
 
-Frase exigida al administrador: **`ACEPTO_RIESGO_RESIDUAL_Q19_CIFRADO_AWS_ADMINISTRADO_H09`**. Sin ella, no se cambia la clasificación.
+Frase registrada: **`ACEPTO_RIESGO_RESIDUAL_Q19_CIFRADO_AWS_ADMINISTRADO_H09`** (2026-12-01, administrador, en el chat de la sesión).
 Esta aceptación **no** declara cumplimiento bancario ni regulatorio.
