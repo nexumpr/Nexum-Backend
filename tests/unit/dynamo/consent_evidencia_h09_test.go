@@ -92,12 +92,15 @@ func TestRegistroEscribeEvidenciaEnLaMismaTransaccion(t *testing.T) {
 		nombre, version, scope string
 	}{
 		{"v3", "2026-11-v3", "account,financial-data"},
-		{"historico", "2026-11", ""},
+		{"alias", "2026-11", ""},
 	} {
 		fake := &fakeDynamo{}
 		store := dynamoAdapter.NewRegistrationStore(fake, "NEXUM_CORE_TEST")
 		record := registrationRecord()
 		record.ConsentNoticeVersion = c.version
+		if c.nombre == "alias" {
+			record.ConsentNoticeAlias = "legacy"
+		}
 		if c.scope != "" {
 			publicada, _ := appPrivacy.BuscarVersionPublicada(c.version)
 			record.ConsentNoticeSHA256, record.ConsentScope = publicada.SHA256, publicada.Scope
@@ -113,13 +116,55 @@ func TestRegistroEscribeEvidenciaEnLaMismaTransaccion(t *testing.T) {
 		sha, tieneSha := consent["noticeSha256"].(*types.AttributeValueMemberS)
 		scope, tieneScope := consent["scope"].(*types.AttributeValueMemberS)
 		if c.scope == "" {
-			if tieneSha || tieneScope {
+			alias, tieneAlias := consent["noticeAlias"].(*types.AttributeValueMemberS)
+			if tieneSha || tieneScope || !tieneAlias || alias.Value != "legacy" {
 				t.Fatalf("%s: no debe inventar evidencia: %+v", c.nombre, consent)
 			}
 			continue
 		}
 		if !tieneSha || !tieneScope || len(sha.Value) != 64 || scope.Value != c.scope {
 			t.Fatalf("%s: evidencia ausente o incorrecta: %+v", c.nombre, consent)
+		}
+	}
+}
+
+// E017 con alias: sin sha/scope, con noticeAlias; se lee en E016 con el mismo DTO y la
+// reaceptación de v3 conserva todas las filas.
+func TestE017AliasPersisteNoticeAliasYE016MismoDTO(t *testing.T) {
+	m := newMemoriaConsentWrite()
+	escritor := dynamoAdapter.NewConsentWriteStore(m, e017Tabla)
+	lector := dynamoAdapter.NewConsentsStore(m, e017Tabla)
+
+	alias := e017Decision(e017UserA, e017Base, true)
+	alias.Purpose, alias.NoticeAlias = appPrivacy.ConsentPurposePrivacyNotice, "legacy"
+	if err := escritor.AppendConsent(context.Background(), alias); err != nil {
+		t.Fatalf("alias fallo: %v", err)
+	}
+	if mapaString(m.ultimoItem, "noticeAlias") != "legacy" || mapaString(m.ultimoItem, "noticeVersion") != "2026-11" {
+		t.Fatalf("alias no conservado: %+v", m.ultimoItem)
+	}
+	if _, ok := m.ultimoItem["noticeSha256"]; ok {
+		t.Fatal("el alias no debe tener noticeSha256")
+	}
+	if _, ok := m.ultimoItem["scope"]; ok {
+		t.Fatal("el alias no debe tener scope")
+	}
+
+	v3, _ := appPrivacy.BuscarVersionPublicada("2026-11-v3")
+	d3 := e017Decision(e017UserA, e017Base.Add(time.Hour), true)
+	d3.ID = "018f90ef-08e5-4a68-b09f-0000000000b3"
+	d3.NoticeVersion, d3.Purpose = v3.Version, appPrivacy.ConsentPurposePrivacyNotice
+	d3.NoticeSHA256, d3.Scope = v3.SHA256, v3.Scope
+	if err := escritor.AppendConsent(context.Background(), d3); err != nil {
+		t.Fatalf("v3 tras alias fallo: %v", err)
+	}
+	pagina, _, err := lector.ListUserConsents(context.Background(), e017UserA, "", appPrivacy.ConsentsDefaultLimit)
+	if err != nil || len(pagina) != 2 {
+		t.Fatalf("E016 debe devolver ambas filas: %d %v", len(pagina), err)
+	}
+	for _, r := range pagina {
+		if r.ID == "" || r.NoticeVersion == "" || r.Purpose != appPrivacy.ConsentPurposePrivacyNotice || !r.Granted {
+			t.Fatalf("DTO alterado: %+v", r)
 		}
 	}
 }

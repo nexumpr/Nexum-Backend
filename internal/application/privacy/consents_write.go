@@ -59,6 +59,9 @@ type ConsentDecision struct {
 	// objeto `Consent` del contrato): hash del texto de esa versión y alcance que cubre.
 	NoticeSHA256 string
 	Scope        string
+	// NoticeAlias vale "legacy" cuando la versión es el alias transitorio «2026-11»: no hay
+	// hash ni alcance, solo constancia de que no está ligada a un texto verificado.
+	NoticeAlias string
 }
 
 // ConsentWriter es el puerto de persistencia de E017 sobre la tabla única:
@@ -145,6 +148,10 @@ func (s *ConsentsWriteService) Record(ctx context.Context, command ConsentComman
 	}
 
 	publicada, _ := BuscarVersionPublicada(noticeVersion)
+	alias := ""
+	if noticeVersion == AliasLegado {
+		alias = AtributoAliasLegado
+	}
 	decision := ConsentDecision{
 		UserID:        userID,
 		ID:            id,
@@ -156,6 +163,7 @@ func (s *ConsentsWriteService) Record(ctx context.Context, command ConsentComman
 		Source:        ConsentSourceAPI,
 		NoticeSHA256:  publicada.SHA256,
 		Scope:         consentScope(publicada, purpose, granted),
+		NoticeAlias:   alias,
 	}
 	if err := s.writer.AppendConsent(ctx, decision); err != nil {
 		switch {
@@ -198,7 +206,7 @@ func NormalizeConsentDecision(noticeVersion, purpose string, granted *bool) (str
 	if version != noticeVersion {
 		return "", "", false, ErrConsentDecisionInvalid
 	}
-	if _, ok := BuscarVersionPublicada(version); !ok {
+	if !VersionAdmitida(version) {
 		return "", "", false, ErrConsentDecisionInvalid
 	}
 
@@ -219,6 +227,9 @@ func NormalizeConsentDecision(noticeVersion, purpose string, granted *bool) (str
 // aviso; una denegación no cubre nada y las demás finalidades solo cubren su propósito.
 func consentScope(version VersionPublicada, purpose string, granted bool) string {
 	switch {
+	case version.Scope == "" && purpose == ConsentPurposePrivacyNotice && granted:
+		// Alias legado: sin texto verificado no se atribuye cobertura.
+		return ""
 	case !granted:
 		return "none"
 	case purpose == ConsentPurposePrivacyNotice:

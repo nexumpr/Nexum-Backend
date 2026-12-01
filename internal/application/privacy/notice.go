@@ -170,3 +170,21 @@ func BuscarVersionPublicada(version string) (VersionPublicada, bool) {
 	}
 	return VersionPublicada{}, false
 }
+
+// AliasLegado es la versión abreviada histórica («2026-11», ejemplo del contrato OpenAPI/E001)
+// que se admite de forma transitoria. Se conserva tal como se recibe y NO se vincula a ningún
+// texto: no tiene SHA-256 ni alcance verificados.
+const AliasLegado = "2026-11"
+
+// AtributoAliasLegado es el valor interno de `noticeAlias` que deja constancia de que la
+// versión registrada no está ligada a un texto verificado.
+const AtributoAliasLegado = "legacy"
+
+// VersionAdmitida indica si el servidor admite la versión (publicada o alias legado exacto).
+func VersionAdmitida(version string) bool {
+	if version == AliasLegado {
+		return true
+	}
+	_, ok := BuscarVersionPublicada(version)
+	return ok
+}

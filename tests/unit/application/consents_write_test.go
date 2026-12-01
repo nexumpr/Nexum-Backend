@@ -156,6 +156,8 @@ func TestE017VersionDeAvisoInvalidaRechazada(t *testing.T) {
 		"\t\n",
 		strings.Repeat("v", appPrivacy.ConsentNoticeVersionMaxLength+1),
 		"2026-11\x00",
+		// Versiones no admitidas: espacios, mayúsculas, sufijo desconocido y prefijo truncado.
+		"2026-11 ", " 2026-11", "2026-11-V2", "2026-11-V3", "2026-11-v4", "2026-1", "2026-11-v3 ", "2026-11-v3 ",
 	}
 	for _, version := range invalidas {
 		escritor := &e017Escritor{}

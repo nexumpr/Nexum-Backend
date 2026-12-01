@@ -4,8 +4,8 @@
 |---|---|
 | Estado | **PROPUESTA_PREPARADA_NO_APROBADA** |
 | Archivo | `internal/application/privacy/aviso_2026_11_v3.txt` |
-| Tamaño | **15 531 bytes** |
-| SHA-256 | **`248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e`** |
+| Tamaño | **15 684 bytes** |
+| SHA-256 | **`5799dc9d59a89411a217d7ef500f47fc360b18310d214d81bb8f4ef3982aab73`** |
 | Versión propuesta | `2026-11-v3` |
 | `effectiveAt` propuesto | `2026-12-02T00:00:00Z` (no publicado) |
 | Versión activa | `2026-11-v2`; `VersionAviso` **no se tocó** |
@@ -25,7 +25,7 @@
 | e | Datos del responsable y domicilio correctos y autorizados para publicación | El texto de la sección 1 **no se modificó**. No se puede verificar por el agente la exactitud o autorización de datos personales; se deja **PENDIENTE_CONFIRMACION_HUMANA**. No se añadió ningún correo nuevo ni datos del SNS. | **PENDIENTE** |
 | f | Contrato Android y consentimientos históricos conservados | No se modificó OpenAPI, `notice.go`, `notice_test.go` (salvo la prueba de no activación), `aviso_2026_11_v2.txt`, E016/E017 ni el historial de consentimientos. `VersionAviso` sigue `2026-11-v2`. El aviso v3 es un archivo de propuesta embebido solo en pruebas. | **CUMPLIDA** |
 | g | Pruebas de contenido, versionado y compatibilidad | `go test ./internal/application/privacy -count=1 -v` → **PASS** (11 pruebas). `aviso_v3_test.go` cubre hash, tamaño, versión, 17 secciones, FCM factual, PITR 35 d, CloudWatch 7 d, E014/PURGED/90 d, consentimiento sin “datos financieros”, `effectiveAt` propuesto y no activación. `notice_test.go` añade la comprobación de que la v2 sigue vigente y con su hash. No se tocó H06/OpenAPI, por lo que no hay paridad contractual que recalcular. | **CUMPLIDA** |
-| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e`**, 15 531 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
+| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`5799dc9d59a89411a217d7ef500f47fc360b18310d214d81bb8f4ef3982aab73`**, 15 684 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
 
 ## 2. FCM: mecanismo y red verificados, entrega E2E pendiente
 
@@ -94,3 +94,5 @@ Alcance: solo código y especificaciones pertinentes (`register.go`, `registrati
   validan.
 
 **Implementación (H09, sin cambio de contrato):** el servidor valida `noticeVersion` del alta y de E017 contra {`2026-11-v2`, `2026-11-v3`} (coincidencia exacta; otra cadena produce el mismo 422 de validación que ya usaban esos campos) y registra en `CONSENT#...` los atributos internos `noticeSha256` y `scope` (v2: `account,base-income`, porque su texto solo cubre ingreso base; v3: `account,financial-data`, §3.2), sin exponerlos en E016/E017/E020. **Reaceptación sin bloqueo:** ninguna ruta bloquea a un usuario con consentimiento v2 tras activarse v3. Protocolo del cliente (no es un cambio de contrato): comparar la versión más reciente aceptada de `privacyNotice` en E016 con `version` de E015; si difiere, pedir aceptación y enviar `POST` E017 con `purpose` `privacyNotice` y la versión de E015; el historial conserva v2 y v3. Las instancias antiguas durante el despliegue gradual no validan la versión.
+
+**Alias legado transitorio «2026-11» (política y límites):** además de v2 y v3, el alta y E017 admiten la cadena EXACTA `2026-11` (ejemplo del OpenAPI/E001) para no romper clientes existentes. Se conserva tal como se recibe (no se normaliza a v2) y NO se atribuye al texto v2: el item `CONSENT#...` no recibe `noticeSha256` ni `scope`, sino el atributo interno `noticeAlias=legacy` (no expuesto por la API), que deja constancia de que la versión no está ligada a un texto verificado. Cualquier otra cadena (`2026-11 `, `2026-11-V2`, `2026-11-v4`, `2026-1`) sigue dando el 422 existente. v3 se acepta por pertenecer al conjunto publicado y conserva `noticeSha256` y `scope`. La reaceptación de v3 vía E017 tras v2 o el alias conserva todas las filas del historial; E016 devuelve el mismo DTO. El alias es transitorio y su retiro requiere decisión posterior. Aviso v3 vigente de este documento: 15 684 bytes, SHA-256 `5799dc9d59a89411a217d7ef500f47fc360b18310d214d81bb8f4ef3982aab73` (§6 describe el alias).

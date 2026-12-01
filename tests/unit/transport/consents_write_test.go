@@ -189,7 +189,9 @@ func TestE017HTTPPropositoOVersionInvalidos(t *testing.T) {
 		`{"noticeVersion":"   ","purpose":"notifications","granted":true}`,
 		`{"noticeVersion":"2026-11-V3","purpose":"notifications","granted":true}`,
 		`{"noticeVersion":" 2026-11-v3","purpose":"notifications","granted":true}`,
-		`{"noticeVersion":"2026-11","purpose":"notifications","granted":true}`,
+		`{"noticeVersion":"2026-11 ","purpose":"notifications","granted":true}`,
+		`{"noticeVersion":"2026-1","purpose":"notifications","granted":true}`,
+		`{"noticeVersion":"2026-11-v4","purpose":"notifications","granted":true}`,
 		`{"noticeVersion":"` + strings.Repeat("v", appPrivacy.ConsentNoticeVersionMaxLength+1) + `","purpose":"notifications","granted":true}`,
 	}
 	for _, cuerpo := range casos {

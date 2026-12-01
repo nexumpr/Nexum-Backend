@@ -99,6 +99,9 @@ func (s *ConsentWriteStore) AppendConsent(ctx context.Context, decision appPriva
 	if decision.NoticeSHA256 != "" {
 		item["noticeSha256"] = stringAttr(decision.NoticeSHA256)
 	}
+	if decision.NoticeAlias != "" {
+		item["noticeAlias"] = stringAttr(decision.NoticeAlias)
+	}
 	if decision.Scope != "" {
 		item["scope"] = stringAttr(decision.Scope)
 	}

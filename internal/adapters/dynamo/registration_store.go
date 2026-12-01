@@ -200,6 +200,9 @@ func (s *RegistrationStore) createOrReplay(
 	if write.record.ConsentNoticeSHA256 != "" {
 		consentItem["noticeSha256"] = stringAttr(write.record.ConsentNoticeSHA256)
 	}
+	if write.record.ConsentNoticeAlias != "" {
+		consentItem["noticeAlias"] = stringAttr(write.record.ConsentNoticeAlias)
+	}
 	if write.record.ConsentScope != "" {
 		consentItem["scope"] = stringAttr(write.record.ConsentScope)
 	}

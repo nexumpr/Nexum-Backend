@@ -12,8 +12,8 @@ import (
 
 // shaAvisoVigente es el SHA-256 del aviso vigente (2026-11-v3) autorizado por el Gate.
 const (
-	shaAvisoVigente   = "248136eabac50e578e8207640a89ef6964fb0aa8081244ac714ba388909ec00e"
-	bytesAvisoVigente = 15531
+	shaAvisoVigente   = "5799dc9d59a89411a217d7ef500f47fc360b18310d214d81bb8f4ef3982aab73"
+	bytesAvisoVigente = 15684
 	// El aviso 2026-11-v2 queda como histórico inmutable (consentimientos ya aceptados lo citan).
 	shaAvisoV2Historico   = "68f1052a4bcab70a6d8803552dccc67d8b5a23c5b383b5480a83f31e408505c9"
 	bytesAvisoV2Historico = 6761
