@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -95,9 +96,13 @@ type RegisterCommand struct {
 
 // RegisterWrite es la escritura atómica solicitada al adaptador.
 type RegisterWrite struct {
-	UserID              string
-	IdempotencyKey      string
-	PayloadHash         string
+	UserID         string
+	IdempotencyKey string
+	// PayloadHash es el hash v1 (legado). Se sigue persistiendo en `payloadHash` para que la
+	// versión anterior (v0.23.0), que solo compara v1, reconozca los reintentos (rollback seguro).
+	PayloadHash string
+	// PayloadHashV2 es el hash v2 (sin colisiones); se persiste en `payloadHashV2` en el mismo put.
+	PayloadHashV2       string
 	Device              Device
 	PreviousFingerprint string
 	ResponseJSON        []byte
@@ -108,10 +113,12 @@ type RegisterWrite struct {
 // IdempotencyRecord es el registro leído para decidir entre replay y conflicto.
 // La clave original nunca se persiste: sólo su SHA-256 en la SK física.
 type IdempotencyRecord struct {
-	DeviceID     string
-	PayloadHash  string
-	ResponseJSON []byte
-	ExpiresAt    int64
+	DeviceID    string
+	PayloadHash string
+	// PayloadHashV2 está vacío en registros históricos (solo v1).
+	PayloadHashV2 string
+	ResponseJSON  []byte
+	ExpiresAt     int64
 }
 
 // RegistrationResult es la salida de E059. ResponseJSON se reenvía byte a byte
@@ -188,13 +195,14 @@ func (s *Service) Register(ctx context.Context, cmd RegisterCommand) (*Registrat
 		now = time.Now().UTC()
 	}
 	payloadHash := hashPayload(provider, cmd.Token, label)
+	payloadHashV2 := HashPayloadV2(provider, cmd.Token, label)
 
 	prev, err := s.store.LoadIdempotency(ctx, userID, strings.TrimSpace(cmd.IdempotencyKey), now)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
 	if prev != nil {
-		if !strings.EqualFold(prev.PayloadHash, payloadHash) {
+		if !IdempotencyMatches(prev, payloadHash, payloadHashV2, provider, label) {
 			return nil, ErrConflict
 		}
 		return replay(prev), nil
@@ -245,6 +253,7 @@ func (s *Service) Register(ctx context.Context, cmd RegisterCommand) (*Registrat
 		UserID:              userID,
 		IdempotencyKey:      strings.TrimSpace(cmd.IdempotencyKey),
 		PayloadHash:         payloadHash,
+		PayloadHashV2:       payloadHashV2,
 		Device:              dispositivo,
 		PreviousFingerprint: fingerprintAnterior,
 		ResponseJSON:        responseJSON,
@@ -261,7 +270,7 @@ func (s *Service) Register(ctx context.Context, cmd RegisterCommand) (*Registrat
 		if ganador == nil {
 			return nil, ErrConflict
 		}
-		if !strings.EqualFold(ganador.PayloadHash, payloadHash) {
+		if !IdempotencyMatches(ganador, payloadHash, payloadHashV2, provider, label) {
 			return nil, ErrConflict
 		}
 		return replay(ganador), nil
@@ -332,12 +341,58 @@ func replay(record *IdempotencyRecord) *RegistrationResult {
 	}
 }
 
-// hashPayload es la representación canónica exigida por el contrato:
-// SHA256("provider|token|deviceLabel"). Ninguno de los tres valores se persiste
-// en claro en el registro de idempotencia.
+// hashPayload es el hash v1 (legado): SHA256("provider|token|deviceLabel"). Es interno del
+// servidor (el contrato OpenAPI solo exige aislar la clave por usuario y payload; el cliente
+// no lo calcula). Admite colisiones porque `token` y `deviceLabel` pueden contener '|'; se
+// conserva únicamente para compatibilidad con v0.23.0 y para registros históricos.
 func hashPayload(provider, token, label string) string {
 	suma := sha256.Sum256([]byte(provider + "|" + token + "|" + label))
 	return hex.EncodeToString(suma[:])
+}
+
+// PayloadHashV2Prefix versiona el hash de idempotencia v2.
+const PayloadHashV2Prefix = "v2:"
+
+// HashPayloadV2 es el hash v2: cada campo se emite como `<longitud en bytes UTF-8>:<valor>;`,
+// de modo que ningún valor puede desplazar la frontera entre campos. Resultado "v2:" + SHA-256 hex.
+func HashPayloadV2(provider, token, label string) string {
+	var canonico strings.Builder
+	canonico.WriteString("nexum:pushdevices:register:v2;")
+	for _, parte := range []string{provider, token, label} {
+		canonico.WriteString(strconv.Itoa(len(parte)))
+		canonico.WriteByte(':')
+		canonico.WriteString(parte)
+		canonico.WriteByte(';')
+	}
+	suma := sha256.Sum256([]byte(canonico.String()))
+	return PayloadHashV2Prefix + hex.EncodeToString(suma[:])
+}
+
+// HashPayloadV1 expone el hash legado (pruebas de compatibilidad y de la colisión histórica).
+func HashPayloadV1(provider, token, label string) string { return hashPayload(provider, token, label) }
+
+// IdempotencyMatches decide si un registro existente describe la MISMA operación.
+//   - Registro con v2: se compara solo v2 (autoritativo).
+//   - Registro histórico v1 (sin v2): v1 es necesario pero no suficiente; si la respuesta
+//     almacenada (WireDevice) es interpretable se exigen además proveedor y etiqueta idénticos,
+//     lo que cierra la colisión de v1 (el token solo se verifica vía v1; no se guarda en claro).
+//     Si la respuesta histórica no es interpretable no puede comprobarse la equivalencia del
+//     payload: se responde conflicto (falla cerrado) en lugar de aceptar v1 como suficiente.
+func IdempotencyMatches(prev *IdempotencyRecord, hashV1, hashV2, provider, label string) bool {
+	if prev == nil {
+		return false
+	}
+	if prev.PayloadHashV2 != "" && hashV2 != "" {
+		return prev.PayloadHashV2 == hashV2
+	}
+	if !strings.EqualFold(prev.PayloadHash, hashV1) {
+		return false
+	}
+	var original WireDevice
+	if json.Unmarshal(prev.ResponseJSON, &original) != nil || original.ID == "" {
+		return false
+	}
+	return original.Provider == provider && original.DeviceLabel == label
 }
 
 func hashToken(token string) string {
