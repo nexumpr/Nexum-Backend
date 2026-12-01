@@ -1,19 +1,18 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "estado": "PREPARADO_NO_EJECUTADO",
   "gate_requerido": "APRUEBO_DRILL_RESTORE_PITR_H09_20261201",
   "cuenta": "713797602090",
   "region": "us-east-2",
   "perfil": "nexum",
   "tabla_origen": "NEXUM_CORE_H08I",
-  "tabla_destino": "NEXUM_CORE_RESTORE_h09_20261201",
-  "patron_destino": "^NEXUM_CORE_RESTORE_[a-z0-9][a-z0-9_-]{3,40}$",
+  "patron_destino": "^NEXUM_CORE_RESTORE_h09_[0-9]{14}$",
   "ventana": {
     "inicio_utc": "2026-12-01T02:00:00Z",
     "fin_utc": "2026-12-01T04:00:00Z",
-    "duracion_max_min": 120
+    "duracion_max_min": 120,
+    "nota": "El bloque de ejecucion aborta fuera de esta ventana; el instante PITR NO es la hora de inicio."
   },
-  "punto_restauracion_utc": "2026-12-01T02:00:00Z",
   "coste": {
     "tamano_origen_bytes": 668786,
     "tamano_origen_gb": "0.000638",
@@ -24,75 +23,258 @@
     "coste_maximo_autorizado_usd": "1.00",
     "supuesto": "Se presupuesta 1 GB conservador; no se afirma que AWS aplique un mínimo de 1 GB. El precio 0.15 USD/GB procede de MATRIZ_FINOPS_130.md (I-130) y no se revalidó hoy.",
     "fuente_precio": "sdd/_control/H08/MATRIZ_FINOPS_130.md",
-    "incluye": ["restauración PITR de una tabla aislada"],
-    "no_incluye": ["almacenamiento temporal posterior", "Cost Explorer", "transferencia entre regiones"]
+    "incluye": [
+      "restauración PITR de una tabla aislada"
+    ],
+    "no_incluye": [
+      "almacenamiento temporal posterior",
+      "Cost Explorer",
+      "transferencia entre regiones"
+    ]
   },
   "comandos": {
     "preflight_identidad": [
-      "aws", "sts", "get-caller-identity",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json"
+      "aws",
+      "sts",
+      "get-caller-identity",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ],
     "preflight_pitr": [
-      "aws", "dynamodb", "describe-continuous-backups",
-      "--table-name", "NEXUM_CORE_H08I",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json"
+      "aws",
+      "dynamodb",
+      "describe-continuous-backups",
+      "--table-name",
+      "NEXUM_CORE_H08I",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ],
     "preflight_tamano": [
-      "aws", "dynamodb", "describe-table",
-      "--table-name", "NEXUM_CORE_H08I",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json",
-      "--query", "Table.{Status:TableStatus,Size:TableSizeBytes,Items:ItemCount}"
+      "aws",
+      "dynamodb",
+      "describe-table",
+      "--table-name",
+      "NEXUM_CORE_H08I",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json",
+      "--query",
+      "Table.{Status:TableStatus,Size:TableSizeBytes,Items:ItemCount}"
     ],
     "restore": [
-      "aws", "dynamodb", "restore-table-to-point-in-time",
-      "--source-table-name", "NEXUM_CORE_H08I",
-      "--target-table-name", "NEXUM_CORE_RESTORE_h09_20261201",
-      "--restore-date-time", "2026-12-01T02:00:00Z",
-      "--billing-mode-override", "PAY_PER_REQUEST",
-      "--sse-specification-override", "Enabled=true,SSEType=KMS",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json"
+      "aws",
+      "dynamodb",
+      "restore-table-to-point-in-time",
+      "--source-table-name",
+      "NEXUM_CORE_H08I",
+      "--target-table-name",
+      "{DESTINO}",
+      "--restore-date-time",
+      "{INSTANTE}",
+      "--billing-mode-override",
+      "PAY_PER_REQUEST",
+      "--sse-specification-override",
+      "Enabled=true,SSEType=KMS",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ],
     "etiquetar_destino": [
-      "aws", "dynamodb", "tag-resource",
-      "--resource-arn", "<ARN_TABLA_DESTINO>",
-      "--tags", "Key=nexum:purpose,Value=restore-verification",
-      "--region", "us-east-2", "--profile", "nexum"
+      "aws",
+      "dynamodb",
+      "tag-resource",
+      "--resource-arn",
+      "{ARN_DESTINO}",
+      "--tags",
+      "Key=nexum:purpose,Value=restore-verification",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum"
     ],
     "esperar_activa": [
-      "aws", "dynamodb", "describe-table",
-      "--table-name", "NEXUM_CORE_RESTORE_h09_20261201",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json",
-      "--query", "Table.{Status:TableStatus,Items:ItemCount,Size:TableSizeBytes,SSE:SSEDescription.Status}"
+      "aws",
+      "dynamodb",
+      "describe-table",
+      "--table-name",
+      "{DESTINO}",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json",
+      "--query",
+      "Table.{Status:TableStatus,Items:ItemCount,Size:TableSizeBytes,SSE:SSEDescription.Status}"
     ],
     "consulta_particion_sintetica": [
-      "aws", "dynamodb", "query",
-      "--table-name", "NEXUM_CORE_RESTORE_h09_20261201",
-      "--key-condition-expression", "PK = :pk",
-      "--expression-attribute-values", "{\":pk\":{\"S\":\"USER#<synthetic-user-id>\"}}",
-      "--select", "COUNT", "--consistent-read", "--return-consumed-capacity", "TOTAL",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json"
+      "aws",
+      "dynamodb",
+      "query",
+      "--table-name",
+      "{DESTINO}",
+      "--key-condition-expression",
+      "PK = :pk",
+      "--expression-attribute-values",
+      "file://{ARCHIVO_PK_SINTETICA}",
+      "--select",
+      "COUNT",
+      "--consistent-read",
+      "--return-consumed-capacity",
+      "TOTAL",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ],
     "limpieza": [
-      "aws", "dynamodb", "delete-table",
-      "--table-name", "NEXUM_CORE_RESTORE_h09_20261201",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json"
+      "aws",
+      "dynamodb",
+      "delete-table",
+      "--table-name",
+      "{DESTINO}",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ],
     "confirmar_limpieza": [
-      "aws", "dynamodb", "describe-table",
-      "--table-name", "NEXUM_CORE_RESTORE_h09_20261201",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json"
+      "aws",
+      "dynamodb",
+      "describe-table",
+      "--table-name",
+      "{DESTINO}",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ],
     "confirmar_origen_intacto": [
-      "aws", "dynamodb", "describe-table",
-      "--table-name", "NEXUM_CORE_H08I",
-      "--region", "us-east-2", "--profile", "nexum", "--output", "json",
-      "--query", "Table.{Status:TableStatus,Items:ItemCount,Size:TableSizeBytes}"
+      "aws",
+      "dynamodb",
+      "describe-table",
+      "--table-name",
+      "NEXUM_CORE_H08I",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json",
+      "--query",
+      "Table.{Status:TableStatus,Items:ItemCount,Size:TableSizeBytes}"
+    ],
+    "preflight_pitr_rango": [
+      "aws",
+      "dynamodb",
+      "describe-continuous-backups",
+      "--table-name",
+      "NEXUM_CORE_H08I",
+      "--query",
+      "ContinuousBackupsDescription.PointInTimeRecoveryDescription.[PointInTimeRecoveryStatus,EarliestRestorableDateTime,LatestRestorableDateTime]",
+      "--output",
+      "text",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum"
+    ],
+    "preflight_sse_origen": [
+      "aws",
+      "dynamodb",
+      "describe-table",
+      "--table-name",
+      "NEXUM_CORE_H08I",
+      "--query",
+      "Table.[TableStatus,ItemCount,TableSizeBytes,DeletionProtectionEnabled,SSEDescription.Status,SSEDescription.SSEType]",
+      "--output",
+      "text",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum"
+    ],
+    "consulta_particion_origen": [
+      "aws",
+      "dynamodb",
+      "query",
+      "--table-name",
+      "NEXUM_CORE_H08I",
+      "--key-condition-expression",
+      "PK = :pk",
+      "--expression-attribute-values",
+      "file://{ARCHIVO_PK_SINTETICA}",
+      "--select",
+      "COUNT",
+      "--consistent-read",
+      "--return-consumed-capacity",
+      "TOTAL",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
+    ],
+    "verificar_sse_destino": [
+      "aws",
+      "dynamodb",
+      "describe-table",
+      "--table-name",
+      "{DESTINO}",
+      "--query",
+      "Table.[TableStatus,ItemCount,TableSizeBytes,DeletionProtectionEnabled,SSEDescription.Status,SSEDescription.SSEType]",
+      "--output",
+      "text",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum"
+    ],
+    "desactivar_proteccion_destino": [
+      "aws",
+      "dynamodb",
+      "update-table",
+      "--table-name",
+      "{DESTINO}",
+      "--no-deletion-protection-enabled",
+      "--region",
+      "us-east-2",
+      "--profile",
+      "nexum",
+      "--output",
+      "json"
     ]
   },
-  "sintaxis_cli": "AWS CLI v2: --billing-mode-override y --sse-specification-override; confirmar con `aws dynamodb restore-table-to-point-in-time help` (lectura local) antes de ejecutar; NOT_VERIFIED en esta preparacion.",
+  "sintaxis_cli": "AWS CLI v2: --billing-mode-override y --sse-specification-override; NOT_VERIFIED localmente: `aws dynamodb restore-table-to-point-in-time help` esta bloqueado por el hook del agente y no se elude; el administrador la contrasta antes de ejecutar. update-table --no-deletion-protection-enabled y list-tags-of-resource tambien NOT_VERIFIED localmente.",
   "evidencia_previa": "Solo preflight 2026-11-30 (PITR ENABLED, destino inexistente). No existe restore AWS ejecutado: Q20 y Q34 siguen abiertos hasta ejecutar este drill; los 6 drills LOCAL_PASS son fixtures sinteticos, no una restauracion real.",
   "consultas_sin_scan": true,
-  "consultas_permitidas": ["GetItem", "Query", "DescribeTable", "DescribeContinuousBackups"],
+  "consultas_permitidas": [
+    "GetItem",
+    "Query",
+    "DescribeTable",
+    "DescribeContinuousBackups"
+  ],
   "fases_rto_rpo": [
     "incidente",
     "contencion",
@@ -113,10 +295,11 @@
     "El número de ítems y el tamaño son coherentes con el punto de restauración.",
     "Las consultas por partición sintética devuelven los conteos esperados sin Scan.",
     "La tabla origen no se modifica (mismos ItemCount/TableSizeBytes antes y después).",
-    "Se registra la duración real desde el Gate hasta la validación (RTO).",
-    "Se registra la diferencia entre el último punto restaurable y el punto elegido (RPO).",
+    "Se registra el RTO observado (inicio del restore hasta ACTIVE) separado del objetivo RTO.",
+    "Se registra el RPO observado (instante restaurado frente a hora del restore y a LatestRestorableDateTime).",
     "La tabla destino se elimina y se confirma ResourceNotFound.",
-    "El coste observado se registra; si supera 1.00 USD se detiene y se escala."
+    "El coste observado se registra; si supera 1.00 USD se detiene y se escala.",
+    "El destino es la tabla nueva generada por el preflight y se elimina solo con el Gate de limpieza."
   ],
   "prohibiciones": [
     "No restaurar sobre NEXUM_CORE_H08I ni sobre ninguna tabla activa.",
@@ -124,28 +307,106 @@
     "No conectar la tabla restaurada a la aplicación, ALB, CloudFront ni DNS.",
     "No eliminar ni modificar la tabla origen.",
     "No ejecutar sin Gate humano y sin ventana autorizada.",
-    "No publicar datos, correos, tokens ni credenciales en la evidencia."
+    "No publicar datos, correos, tokens ni credenciales en la evidencia.",
+    "No fijar un instante de restauracion arbitrario: se obtiene de describe-continuous-backups.",
+    "No eliminar el destino sin el Gate de limpieza ni sin verificar su nombre exacto y que no es NEXUM_CORE_H08I."
   ],
   "medicion_rto_rpo": {
     "comando": "py -3 herramientas/verificar_recuperacion.py medir-recuperacion --solicitud fases.json",
     "solicitud": {
       "fases": [
-        {"nombre": "incidente", "duracion_min": 0},
-        {"nombre": "contencion", "duracion_min": 0},
-        {"nombre": "pausa_escrituras", "duracion_min": 0},
-        {"nombre": "identificacion_respaldo", "duracion_min": 0},
-        {"nombre": "verificacion", "duracion_min": 0},
-        {"nombre": "revision_finops", "duracion_min": 0},
-        {"nombre": "gate_humano", "duracion_min": 0},
-        {"nombre": "restore_aislado", "duracion_min": 0},
-        {"nombre": "validacion_financiera", "duracion_min": 0},
-        {"nombre": "reconciliacion", "duracion_min": 0},
-        {"nombre": "reanudacion", "duracion_min": 0},
-        {"nombre": "monitoreo", "duracion_min": 0},
-        {"nombre": "cierre", "duracion_min": 0}
+        {
+          "nombre": "incidente",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "contencion",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "pausa_escrituras",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "identificacion_respaldo",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "verificacion",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "revision_finops",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "gate_humano",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "restore_aislado",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "validacion_financiera",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "reconciliacion",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "reanudacion",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "monitoreo",
+          "duracion_min": 0
+        },
+        {
+          "nombre": "cierre",
+          "duracion_min": 0
+        }
       ],
       "perdida_maxima_horas": 0
     },
     "nota": "Las duraciones están en cero como plantilla; deben sustituirse por las mediciones reales. Cualquier ejecución con ceros es solo una prueba de esquema y no acredita RTO/RPO."
-  }
+  },
+  "documento_unico": "sdd/_control/H09/DRILL_RESTORE_PITR.md",
+  "sustituye_a": [
+    "sdd/_control/H08/RESTORE_DRILL_H09F.md",
+    "sdd/_control/H08/COMANDOS_MANUALES_H09F.md#2"
+  ],
+  "gate_limpieza": "APRUEBO_LIMPIEZA_RESTORE_PITR_H09_20261201",
+  "tabla_destino_formato": "NEXUM_CORE_RESTORE_h09_{yyyyMMddHHmmss UTC}",
+  "tabla_destino_ejemplo": "NEXUM_CORE_RESTORE_h09_20261201023015",
+  "tabla_destino_nota": "El nombre real lo genera el comando de preflight; los comandos usan el marcador {DESTINO}. El ejemplo solo ilustra el formato.",
+  "instante_restauracion": {
+    "fuente": "aws dynamodb describe-continuous-backups (EarliestRestorableDateTime / LatestRestorableDateTime)",
+    "regla": "LatestRestorableDateTime menos margen_s; debe cumplirse Earliest <= instante <= Latest",
+    "margen_s": 120,
+    "fijo": false,
+    "use_latest_restorable_time": "NO_USADO: sintaxis NOT_VERIFIED localmente (help bloqueado por hook) y no consta en el repo"
+  },
+  "medicion": {
+    "rto_observado": "inicio del restore -> TableStatus ACTIVE (segundos, marcas UTC)",
+    "rto_objetivo_propuesto_s": 14400,
+    "rpo_observado": "inicio del restore - instante restaurado (segundos)",
+    "rpo_lag_latest": "inicio del restore - LatestRestorableDateTime (segundos)",
+    "rpo_objetivo_propuesto_s": 86400,
+    "ratificacion": "RTO_RPO_PENDING_HUMAN_APPROVAL",
+    "nota": "El RTO observado no se mezcla con el objetivo; el objetivo no esta ratificado."
+  },
+  "limpieza": {
+    "gate_separado": true,
+    "verificaciones": [
+      "patron del nombre",
+      "distinto de NEXUM_CORE_H08I",
+      "coincide con NEXUM_DESTINO_LIMPIEZA y restore_<sello>.json",
+      "etiqueta nexum:purpose=restore-verification",
+      "ARN corresponde al destino"
+    ],
+    "proteccion_eliminacion": "si DeletionProtectionEnabled=true se desactiva solo en el destino exacto antes de delete-table; no se toca el origen"
+  },
+  "evidencia_plantilla": "DRILL_RESTORE_PITR.md seccion 5; salida sanitizada sin IDs de cuenta, ARN completos ni datos de usuario"
 }
