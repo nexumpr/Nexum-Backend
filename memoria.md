@@ -2682,3 +2682,37 @@ ningun log group `aws-waf-logs-*`), 10 muestras de **una sola IP** (Android/okht
 `rate-limit-ip` a Block no protegeria nada hoy y asumiria el radio de dano CGNAT. Limitacion registrada; la
 proteccion DDoS gestionada (`ACTIVE_UNDER_DDOS`) sigue activa.
 
+
+## CHECKPOINT H09 — 2026-12-01 (cierre operativo postdespliegue v0.24.0)
+
+**Despliegue y Terraform.** `v0.24.0+2736ad7c91ad` desplegada de forma gradual (ASG LT30, bundle de secretos v5,
+`E015_EFFECTIVE_AT=2026-12-01T15:00:00Z`, refresh `e8e9071c…` Successful, 2/2 InService, 2 targets sanos, sin 5xx).
+Terraform reconciliado: plan `h09-v0240-reconcile` = **No changes** (138 recursos no-op, guardia `PLAN_ACEPTADO`, exit 0),
+tras fijar `asg_launch_template_version=30`. WAF (Count + logging), Redis y DynamoDB intactos.
+
+**Certificacion funcional sobre v0.24.0.** 74 PASS + E014 BLOCKED_EXTERNAL solo en la comprobacion `PURGED` del harness
+(no observable en la misma llamada); 0 FAIL/CONTRACT_MISMATCH/CONTENT_MISMATCH. E014 cerrado por verificacion externa
+atestada por el administrador (PURGED de la sintetica A en ~3 min 20 s; B intacta; reserva EMAIL liberada). Detalle:
+`sdd/_control/H09/EVIDENCIA_CERT_75_V0240.md` y `CERT_75_V0240_RESULTADOS.json`. Correcciones del certificador (E062/E063
+sin cuerpo; E014 con cuerpo contractual) por PR; sin tocar runtime. E015: SHA-256 servido = embebido = aprobado `5799dc9d…`.
+FCM E2E real en emulador (push antes de revocar, ninguna entrega posterior por ADB).
+
+**Pendiente.** Q24 (observacion WAF 24–72 h, sin Block), Q6 grupos B1/B2/C y `state-eb77efa.json` (Gate propio),
+Q20/Q34 (ratificar RTO ≤30 min / RPO ≤15 min; integridad del restore solo parcial), Q19 (cifrado documentado; sin CMK
+salvo DynamoDB con KMS), auditoria independiente OpenCode/DeepSeek (objetivo ≥90/100). No iniciar Android.
+
+**Ampliacion del CHECKPOINT (2026-12-01, tarde).** Ratificados por el administrador RTO <= 30 min y RPO <= 15 min
+(`APRUEBO_OBJETIVOS_RTO_30MIN_RPO_15MIN_H09`; objetivos, no mediciones: RTO observado <= 4 min 45 s, antiguedad del
+punto ~7 min, integridad del restore solo parcial). Q24: log group WAF creado 13:35:13Z (se corrige 13:55Z), primer
+registro 13:40:53Z, 660 registros todos ALLOW y 0 coincidencias Count en la consulta completa; ventana minima de 24 h
+hasta 2026-12-02T13:35Z; WAF sigue en Count. Q19: DynamoDB con clave KMS administrada por AWS (no CMK); aceptacion
+formal preparada y sin ratificar. Q6: inventario y calendario de secretos en `INVENTARIO_SECRETOS_H09.md`; propuesta
+unica de saneamiento B1/B2/C pendiente de Gate. Matriz final 34 controles: conservadora 81.90 (23 PASS / 10 PARTIAL /
+1 FAIL); 86.49 con criterios originales; 90.41 solo con Q17, Q6 y Q19 cerrados (`MATRIZ_AUDITORIA_FINAL_H09.md`).
+El CI de secretos escanea todas las ramas remotas (~660 commits): una rama remota con un falso positivo basta para fallar.
+
+**Cierre de Gates (2026-12-01, tarde).** Saneamiento Q6 B1/B2/C ejecutado: 13/13 archivos borrados con SHA-256 verificado
+(CSV en custodia); retenidos los planes de v0.24.0, `state-eb77efa.json`, bundles, DPAPI y contexto vigente. Q17: prueba XFF
+activa (6 logins fallidos sinteticos con XFF falso: 5 x 401 y el 6.o 429), el limite por IP se aplico a la IP real. Q19: aceptacion
+formal del riesgo residual ratificada (sin CMK). Proyeccion no oficial: 82.90 conservadora (24 PASS / 9 PARTIAL / 1 FAIL) y 90.41
+solo si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28.

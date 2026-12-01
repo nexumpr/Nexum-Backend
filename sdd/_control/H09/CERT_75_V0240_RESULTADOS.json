@@ -1,0 +1,621 @@
+{
+ "release": "v0.24.0+2736ad7c91ad",
+ "base_url": "https://d2lpmqy5w6x9es.cloudfront.net",
+ "contrato_hash_sha256": "3f0ec765fe5ea662e4c9223ca091c6cfbe67d2ddb47249c907ff34206dd232ba",
+ "inventario_digest": "20edf9696727ee5dbcff1a21ca9d363513d608149ccea10721a628b983a91c1c",
+ "operaciones": 75,
+ "estados": {
+  "PASS": 74,
+  "FAIL": 0,
+  "NOT_RUN": 0,
+  "BLOCKED_EXTERNAL": 1,
+  "BLOCKED_DEPENDENCY": 0,
+  "CONTRACT_MISMATCH": 0,
+  "CONTENT_MISMATCH": 0
+ },
+ "nota": "Consolidado de fase1b..fase11 (reanudaciones); E014 PURGED verificado fuera del harness (ver EVIDENCIA_CERT_75_V0240.md). Sin tokens, correos ni contrasenas.",
+ "escenarios": [
+  {
+   "eid": "E001",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/register",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E002",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/login",
+   "estado": "PASS",
+   "checks": 10,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E003",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/refresh",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E004",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/logout",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E005",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/password/forgot",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E006",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/password/reset",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E007",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/password/change",
+   "estado": "PASS",
+   "checks": 9,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E008",
+   "metodo": "GET",
+   "ruta": "/api/v1/auth/sessions",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E009",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/auth/sessions/{sessionId}",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E010",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/email-verification/request",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E011",
+   "metodo": "POST",
+   "ruta": "/api/v1/auth/email-verification/confirm",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E012",
+   "metodo": "GET",
+   "ruta": "/api/v1/users/me",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E013",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/users/me",
+   "estado": "PASS",
+   "checks": 6,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E014",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/users/me",
+   "estado": "BLOCKED_EXTERNAL",
+   "checks": 5,
+   "checks_no_pass": [
+    "PURGED verificado"
+   ]
+  },
+  {
+   "eid": "E015",
+   "metodo": "GET",
+   "ruta": "/api/v1/privacy/notices/current",
+   "estado": "PASS",
+   "checks": 8,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E016",
+   "metodo": "GET",
+   "ruta": "/api/v1/users/me/consents",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E017",
+   "metodo": "POST",
+   "ruta": "/api/v1/users/me/consents",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E018",
+   "metodo": "GET",
+   "ruta": "/api/v1/users/me/onboarding",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E019",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/users/me/onboarding",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E020",
+   "metodo": "GET",
+   "ruta": "/api/v1/users/me/export",
+   "estado": "PASS",
+   "checks": 15,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E021",
+   "metodo": "GET",
+   "ruta": "/api/v1/bootstrap",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E022",
+   "metodo": "GET",
+   "ruta": "/api/v1/catalogs/categories",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E023",
+   "metodo": "GET",
+   "ruta": "/api/v1/catalogs/frequencies",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E024",
+   "metodo": "GET",
+   "ruta": "/api/v1/income",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E025",
+   "metodo": "PUT",
+   "ruta": "/api/v1/income",
+   "estado": "PASS",
+   "checks": 6,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E026",
+   "metodo": "GET",
+   "ruta": "/api/v1/financial-summary",
+   "estado": "PASS",
+   "checks": 11,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E027",
+   "metodo": "GET",
+   "ruta": "/api/v1/movements",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E028",
+   "metodo": "POST",
+   "ruta": "/api/v1/movements",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E029",
+   "metodo": "GET",
+   "ruta": "/api/v1/movements/{movementId}",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E030",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/movements/{movementId}",
+   "estado": "PASS",
+   "checks": 8,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E031",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/movements/{movementId}",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E032",
+   "metodo": "GET",
+   "ruta": "/api/v1/recurring-payments",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E033",
+   "metodo": "POST",
+   "ruta": "/api/v1/recurring-payments",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E034",
+   "metodo": "GET",
+   "ruta": "/api/v1/recurring-payments/{recurringPaymentId}",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E035",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/recurring-payments/{recurringPaymentId}",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E036",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/recurring-payments/{recurringPaymentId}",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E037",
+   "metodo": "POST",
+   "ruta": "/api/v1/recurring-payments/{recurringPaymentId}/payments",
+   "estado": "PASS",
+   "checks": 6,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E038",
+   "metodo": "GET",
+   "ruta": "/api/v1/goals",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E039",
+   "metodo": "POST",
+   "ruta": "/api/v1/goals",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E040",
+   "metodo": "GET",
+   "ruta": "/api/v1/goals/{goalId}",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E041",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/goals/{goalId}",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E042",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/goals/{goalId}",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E043",
+   "metodo": "POST",
+   "ruta": "/api/v1/goal-contributions/preview",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E044",
+   "metodo": "POST",
+   "ruta": "/api/v1/goal-contributions",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E045",
+   "metodo": "GET",
+   "ruta": "/api/v1/goal-contributions",
+   "estado": "PASS",
+   "checks": 1,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E046",
+   "metodo": "GET",
+   "ruta": "/api/v1/goal-contributions/{contributionId}",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E047",
+   "metodo": "POST",
+   "ruta": "/api/v1/goal-contributions/{contributionId}/reverse",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E048",
+   "metodo": "GET",
+   "ruta": "/api/v1/budgets",
+   "estado": "PASS",
+   "checks": 1,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E049",
+   "metodo": "PUT",
+   "ruta": "/api/v1/budgets",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E050",
+   "metodo": "GET",
+   "ruta": "/api/v1/budgets/usage",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E051",
+   "metodo": "GET",
+   "ruta": "/api/v1/dashboard",
+   "estado": "PASS",
+   "checks": 9,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E052",
+   "metodo": "GET",
+   "ruta": "/api/v1/analytics/insights",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E053",
+   "metodo": "GET",
+   "ruta": "/api/v1/analytics/categories",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E054",
+   "metodo": "GET",
+   "ruta": "/api/v1/analytics/spending-patterns",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E055",
+   "metodo": "GET",
+   "ruta": "/api/v1/analytics/recommendations",
+   "estado": "PASS",
+   "checks": 8,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E056",
+   "metodo": "GET",
+   "ruta": "/api/v1/analytics/savings-streak",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E057",
+   "metodo": "GET",
+   "ruta": "/api/v1/notification-preferences",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E058",
+   "metodo": "PUT",
+   "ruta": "/api/v1/notification-preferences",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E059",
+   "metodo": "POST",
+   "ruta": "/api/v1/devices/push-tokens",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E060",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/devices/push-tokens/{deviceRegistrationId}",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E061",
+   "metodo": "GET",
+   "ruta": "/api/v1/notifications",
+   "estado": "PASS",
+   "checks": 6,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E062",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/notifications/{notificationId}/read",
+   "estado": "PASS",
+   "checks": 6,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E063",
+   "metodo": "POST",
+   "ruta": "/api/v1/notifications/read-all",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E064",
+   "metodo": "GET",
+   "ruta": "/api/v1/reminders",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E065",
+   "metodo": "POST",
+   "ruta": "/api/v1/reminders",
+   "estado": "PASS",
+   "checks": 3,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E066",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/reminders/{reminderId}",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E067",
+   "metodo": "DELETE",
+   "ruta": "/api/v1/reminders/{reminderId}",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E068",
+   "metodo": "GET",
+   "ruta": "/api/v1/users/me/preferences",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E069",
+   "metodo": "PATCH",
+   "ruta": "/api/v1/users/me/preferences",
+   "estado": "PASS",
+   "checks": 5,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E070",
+   "metodo": "GET",
+   "ruta": "/api/v1/help/faq",
+   "estado": "PASS",
+   "checks": 4,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E071",
+   "metodo": "GET",
+   "ruta": "/api/v1/education/tips",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E072",
+   "metodo": "GET",
+   "ruta": "/api/v1/health/live",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E073",
+   "metodo": "GET",
+   "ruta": "/api/v1/health/ready",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E074",
+   "metodo": "GET",
+   "ruta": "/api/v1/demo/bootstrap",
+   "estado": "PASS",
+   "checks": 2,
+   "checks_no_pass": []
+  },
+  {
+   "eid": "E075",
+   "metodo": "POST",
+   "ruta": "/api/v1/voice/parse",
+   "estado": "PASS",
+   "checks": 6,
+   "checks_no_pass": []
+  }
+ ]
+}

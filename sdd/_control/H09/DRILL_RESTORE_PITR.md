@@ -1,5 +1,7 @@
 # Drill de restauración PITR aislada — procedimiento ÚNICO vigente (Q20 + Q34)
 
+> **Actualización 2026-12-01:** el restore PITR **sí se ejecutó** con Gate del administrador (RTO observado ≤ 4 min 45 s; punto de recuperación de ≈ 7 min de antigüedad; tabla temporal eliminada; integridad solo parcial). Los objetivos RTO ≤ 30 min y RPO ≤ 15 min fueron **ratificados** (`APRUEBO_OBJETIVOS_RTO_30MIN_RPO_15MIN_H09`). El texto siguiente es histórico (preparación); el resultado consolidado está en `CIERRE_CONTROLES_H09.md`.
+
 | Campo | Valor |
 |---|---|
 | Estado | **PREPARADO_NO_EJECUTADO** (drill NO EJECUTADO en AWS) |
