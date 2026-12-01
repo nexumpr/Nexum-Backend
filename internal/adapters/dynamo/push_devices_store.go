@@ -89,10 +89,11 @@ func (s *PushDevicesStore) LoadIdempotency(ctx context.Context, userID, key stri
 		return nil, nil
 	}
 	return &appPush.IdempotencyRecord{
-		DeviceID:     stringAttribute(out.Item["deviceId"]),
-		PayloadHash:  stringAttribute(out.Item["payloadHash"]),
-		ResponseJSON: []byte(stringAttribute(out.Item["responseJSON"])),
-		ExpiresAt:    expiresAt,
+		DeviceID:      stringAttribute(out.Item["deviceId"]),
+		PayloadHash:   stringAttribute(out.Item["payloadHash"]),
+		PayloadHashV2: stringAttribute(out.Item["payloadHashV2"]),
+		ResponseJSON:  []byte(stringAttribute(out.Item["responseJSON"])),
+		ExpiresAt:     expiresAt,
 	}, nil
 }
 
@@ -199,6 +200,10 @@ func (s *PushDevicesStore) Register(ctx context.Context, write appPush.RegisterW
 		"responseJSON": stringAttr(string(write.ResponseJSON)),
 		"expiresAt":    numberAttr(now.Add(ttl).Unix()),
 		"version":      numberAttr(pushDeviceVersion),
+	}
+	if write.PayloadHashV2 != "" {
+		// Escritura dual en el mismo put: v1 se conserva para v0.23.0 (rollback seguro).
+		idemItem["payloadHashV2"] = stringAttr(write.PayloadHashV2)
 	}
 
 	_, err := s.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{
