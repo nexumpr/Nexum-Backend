@@ -141,7 +141,7 @@ jobs:
       - name: Mutacion Go real con overlay (Q3, falla cerrado)
         # Cada mutante se inyecta con `go test -overlay`; el arbol no se altera.
         # Falla si algun mutante sobrevive, no aplica o no compila.
-        run: python3 herramientas/mutacion_go.py --umbral 0.8
+        run: python3 herramientas/mutacion_go.py --umbral 0.8 --json mutacion-medicion.json
 
       - name: Publicar cobertura
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -152,13 +152,15 @@ jobs:
           if-no-files-found: error
 
       - name: Evaluacion de mutation testing (decision determinista)
-        run: python3 herramientas/evaluar_mutacion.py --json mutacion.json
+        run: python3 herramientas/evaluar_mutacion.py --medicion mutacion-medicion.json --json mutacion.json
 
       - name: Publicar evaluacion de mutacion
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mutacion-${{ github.sha }}
-          path: mutacion.json
+          path: |
+            mutacion.json
+            mutacion-medicion.json
           retention-days: 7
           if-no-files-found: error
 

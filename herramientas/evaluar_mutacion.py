@@ -112,12 +112,91 @@ def evaluar() -> dict:
     }
 
 
+# Mutacion real con `-overlay` (herramientas/mutacion_go.py): umbral y mutantes minimos exigidos.
+UMBRAL_MINIMO = 0.8
+MUTANTES_VALIDOS_MINIMOS = 5
+OBJETIVO_ESPERADO = "internal/domain/money/money.go"
+
+
+def evaluar_medicion(ruta: Path) -> dict:
+    """Decide sobre una MEDICION real producida por `mutacion_go.py --json`.
+
+    No relaja nada: exige que el umbral usado no sea inferior a UMBRAL_MINIMO, que haya al
+    menos MUTANTES_VALIDOS_MINIMOS mutantes validos, ningun superviviente ni invalido, y que
+    el objetivo mutado exista. Un informe ausente o ilegible NO es PASS: queda bloqueado.
+    """
+    try:
+        datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"estado": "BLOCKED_TECNICO_MUTACION", "motivos": ["medicion_ausente_o_ilegible"], "medicion": None}
+    if not isinstance(datos, dict):
+        return {"estado": "BLOCKED_TECNICO_MUTACION", "motivos": ["medicion_invalida"], "medicion": None}
+    motivos: list[str] = []
+    validos = datos.get("validos")
+    muertos = datos.get("muertos")
+    puntuacion = datos.get("puntuacion")
+    umbral = datos.get("umbral")
+    objetivo = str(datos.get("objetivo") or "").replace("\\", "/")
+    if objetivo != OBJETIVO_ESPERADO or not (RAIZ / OBJETIVO_ESPERADO).is_file():
+        motivos.append("objetivo_inesperado_o_inexistente")
+    if not isinstance(umbral, (int, float)) or umbral < UMBRAL_MINIMO:
+        motivos.append("umbral_inferior_al_minimo")
+    if not isinstance(validos, int) or validos < MUTANTES_VALIDOS_MINIMOS:
+        motivos.append("mutantes_validos_insuficientes")
+    if not isinstance(validos, int) or not isinstance(muertos, int) or muertos != validos:
+        motivos.append("mutantes_supervivientes")
+    if datos.get("supervivientes"):
+        motivos.append("mutantes_supervivientes")
+    if datos.get("invalidos"):
+        motivos.append("mutantes_invalidos")
+    if not isinstance(puntuacion, (int, float)) or puntuacion < UMBRAL_MINIMO:
+        motivos.append("puntuacion_inferior_al_umbral")
+    motivos = sorted(set(motivos))
+    resumen = {
+        "objetivo": datos.get("objetivo"),
+        "paquete_pruebas": datos.get("paquete_pruebas"),
+        "validos": validos,
+        "muertos": muertos,
+        "puntuacion": puntuacion,
+        "umbral": umbral,
+        "supervivientes": datos.get("supervivientes"),
+        "invalidos": datos.get("invalidos"),
+    }
+    if motivos:
+        return {"estado": "MUTACION_REAL_FAIL", "motivos": motivos, "medicion": resumen}
+    return {"estado": "MUTACION_REAL_PASS", "motivos": [], "medicion": resumen}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Evaluacion de mutation testing (RFC-008)")
     parser.add_argument("--json", default="", help="Ruta del reporte JSON")
+    parser.add_argument(
+        "--medicion",
+        default="",
+        help="JSON de `mutacion_go.py --json`; si se aporta, la decision se basa en esa medicion real",
+    )
     args = parser.parse_args(argv)
 
     reporte = evaluar()
+    if args.medicion:
+        decision = evaluar_medicion(Path(args.medicion))
+        reporte["evaluacion_go_mutesting"] = {
+            "estado": reporte["estado"],
+            "motivos": reporte["motivos"],
+            "nota": "Via alternativa (go-mutesting) no utilizada; no determina la decision.",
+        }
+        reporte["estado"] = decision["estado"]
+        reporte["motivos"] = decision["motivos"]
+        reporte["medicion"] = decision["medicion"]
+        reporte["metricas_publicadas"] = decision["medicion"] is not None
+        reporte["alcance"] = (
+            f"Mutacion real sobre {OBJETIVO_ESPERADO} con pruebas de ./tests/unit/domain; "
+            "los demas paquetes prioritarios NO se mutan (limitacion declarada)."
+        )
+        reporte["advertencia"] = (
+            "Medicion real con `go test -overlay`; no equivale a mutation testing de todos "
+            "los paquetes prioritarios."
+        )
     texto = json.dumps(reporte, ensure_ascii=False, indent=2, sort_keys=True)
     print(texto)
     if args.json:

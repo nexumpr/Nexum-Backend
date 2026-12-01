@@ -102,12 +102,34 @@ def _seccion_mutacion(artefactos: Path, sha: str) -> dict:
     datos = _leer_json(ruta)
     if datos is None:
         return {"estado": "NO_DISPONIBLE", "detalle": "mutacion.json no publicado"}
-    return {
+    seccion = {
         "estado": datos.get("estado", "DESCONOCIDO"),
         "motivos": datos.get("motivos") or [],
         "metricas_publicadas": datos.get("metricas_publicadas", False),
         "detalle": datos.get("advertencia", ""),
     }
+    medicion = datos.get("medicion")
+    if isinstance(medicion, dict):
+        seccion["medicion"] = {
+            clave: medicion.get(clave)
+            for clave in ("objetivo", "validos", "muertos", "puntuacion", "umbral", "supervivientes", "invalidos")
+        }
+        seccion["alcance"] = datos.get("alcance", "")
+    return seccion
+
+
+def _riesgo_mutacion(seccion: dict) -> str:
+    estado = seccion.get("estado")
+    medicion = seccion.get("medicion")
+    if estado == "MUTACION_REAL_PASS" and isinstance(medicion, dict):
+        return (
+            f"mutation testing real solo sobre {medicion.get('objetivo')} "
+            f"({medicion.get('muertos')}/{medicion.get('validos')} mutantes muertos); "
+            "los demas paquetes prioritarios no se mutan"
+        )
+    if estado == "MUTACION_REAL_FAIL":
+        return "mutation testing real FALLA: " + ", ".join(seccion.get("motivos") or [])
+    return "mutation testing BLOCKED_TECNICO_MUTACION: sin metricas publicadas"
 
 
 def _seccion_integracion(artefactos: Path, sha: str) -> dict:
@@ -235,7 +257,7 @@ def construir(needs: dict, perfil: dict, artefactos: Path, sha: str, ref: str, p
             "RFC-004 PROPUESTO: el despliegue sigue bloqueado",
             "RFC-006 vence el 2026-12-02 o al aprobar el Gate AWS (lo que ocurra antes)",
             "RFC-007: entrega de alertas CloudWatch bloqueada",
-            "mutation testing BLOCKED_TECNICO_MUTACION: sin metricas publicadas",
+            _riesgo_mutacion(_seccion_mutacion(artefactos, sha)),
             "DAST NOT_RUN",
         ],
         "aws_consultado": False,
