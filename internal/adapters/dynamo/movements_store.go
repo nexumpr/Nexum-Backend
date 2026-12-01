@@ -132,7 +132,7 @@ func (s *MovementsStore) CreateMovement(ctx context.Context, write appMovements.
 		return nil, err
 	}
 	if existente != nil && !existente.expirado(ahora) {
-		return existente.replay(write.PayloadHash)
+		return existente.replay(write)
 	}
 
 	// 2. Transacción atómica: recurso + registro. Nunca se confirma uno sin el otro.
@@ -164,6 +164,10 @@ func (s *MovementsStore) CreateMovement(ctx context.Context, write appMovements.
 		"resourceId":   stringAttr(movimiento.ID),
 		"createdAt":    stringAttr(ahoraISO),
 		"expiresAt":    numberAttr(write.ExpiresAt.UTC().Unix()),
+	}
+
+	if write.PayloadHashV2 != "" {
+		idemItem["payloadHashV2"] = stringAttr(write.PayloadHashV2)
 	}
 
 	items := []types.TransactWriteItem{
@@ -233,17 +237,19 @@ func (s *MovementsStore) resolverConflictoIdempotencia(ctx context.Context, pk, 
 	if existente.expirado(write.Now.UTC()) {
 		return nil, appMovements.ErrConflict
 	}
-	return existente.replay(write.PayloadHash)
+	return existente.replay(write)
 }
 
 // registroIdempotencia es la lectura mínima del registro persistido.
 type registroIdempotencia struct {
 	payloadHash string
-	status      int
-	cuerpo      string
-	ubicacion   string
-	expiraEn    int64
-	tieneExpira bool
+	// payloadHashV2 vacío = registro legado escrito por v0.23.0 (solo v1).
+	payloadHashV2 string
+	status        int
+	cuerpo        string
+	ubicacion     string
+	expiraEn      int64
+	tieneExpira   bool
 }
 
 // expirado indica si el vencimiento lógico ya pasó. Un registro sin `expiresAt` se considera
@@ -257,11 +263,11 @@ func (r *registroIdempotencia) expirado(ahora time.Time) bool {
 
 // replay reproduce la respuesta original. Un `payloadHash` distinto es un conflicto (409): la
 // misma clave no puede describir dos operaciones.
-func (r *registroIdempotencia) replay(payloadHash string) (*appMovements.CreateResult, error) {
+func (r *registroIdempotencia) replay(write appMovements.CreateWrite) (*appMovements.CreateResult, error) {
 	if r == nil {
 		return nil, appMovements.ErrInternal
 	}
-	if r.payloadHash != payloadHash {
+	if !appMovements.IdempotencyMatches(r.payloadHash, r.payloadHashV2, r.cuerpo, write) {
 		return nil, appMovements.ErrConflict
 	}
 	if r.status < 100 || r.status > 599 || r.cuerpo == "" {
@@ -307,9 +313,10 @@ func (s *MovementsStore) leerIdempotencia(ctx context.Context, pk, sk, userID st
 // Number o como texto porque ambos aparecen en la tabla histórica.
 func idempotenciaDesdeItem(item map[string]types.AttributeValue) *registroIdempotencia {
 	registro := &registroIdempotencia{
-		payloadHash: stringAttribute(item["payloadHash"]),
-		cuerpo:      stringAttribute(item["responseBody"]),
-		ubicacion:   stringAttribute(item["location"]),
+		payloadHash:   stringAttribute(item["payloadHash"]),
+		payloadHashV2: stringAttribute(item["payloadHashV2"]),
+		cuerpo:        stringAttribute(item["responseBody"]),
+		ubicacion:     stringAttribute(item["location"]),
 	}
 	if estado, err := strconv.Atoi(strings.TrimSpace(stringAttribute(item["httpStatus"]))); err == nil {
 		registro.status = estado

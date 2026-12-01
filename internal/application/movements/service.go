@@ -52,7 +52,11 @@ type CreateWrite struct {
 	Movement       Movement
 	IdempotencyKey string
 	Operation      string
-	PayloadHash    string
+	// PayloadHash es el hash v1 (legado). Se sigue persistiendo en `payloadHash` para que la
+	// versión anterior (v0.23.0), que solo entiende v1, siga reconociendo los reintentos.
+	PayloadHash string
+	// PayloadHashV2 es el hash v2 (sin colisiones); se persiste en `payloadHashV2`.
+	PayloadHashV2 string
 	// ResponseBody es el cuerpo 201 canónico. Se persiste sin re-serializar para que el replay
 	// sea byte a byte idéntico al original.
 	ResponseBody []byte
@@ -184,6 +188,7 @@ func (s *Service) Create(ctx context.Context, userID string, cmd CreateCommand) 
 	}
 
 	payloadHash := PayloadHash(normalizado)
+	payloadHashV2 := PayloadHashV2(normalizado)
 
 	for intento := 0; intento < createIDAttempts; intento++ {
 		id := strings.TrimSpace(s.newID())
@@ -210,6 +215,7 @@ func (s *Service) Create(ctx context.Context, userID string, cmd CreateCommand) 
 			IdempotencyKey: normalizado.IdempotencyKey,
 			Operation:      OperationCreateMovement,
 			PayloadHash:    payloadHash,
+			PayloadHashV2:  payloadHashV2,
 			ResponseBody:   cuerpo,
 			Location:       "/api/v1/movements/" + id,
 			Status:         StatusCreated,
