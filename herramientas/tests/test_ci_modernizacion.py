@@ -316,6 +316,178 @@ class Mutacion(unittest.TestCase):
             self.assertTrue((RAIZ / paquete).is_dir(), paquete)
 
 
+def _mutantes(estados: dict | None = None) -> list[dict]:
+    """Mutantes individuales coherentes con `mutacion_go.MUTANTES`; `estados` fuerza resultados."""
+    import mutacion_go
+
+    estados = estados or {}
+    salida = []
+    for mid, descripcion, _buscar, _reemplazar in mutacion_go.MUTANTES:
+        estado = estados.get(mid, "MUERTO")
+        salida.append({
+            "id": mid, "descripcion": descripcion, "estado": estado,
+            "rc": 0 if estado == "SUPERVIVIENTE" else 1,
+            "evidencia_fallo_de_prueba": estado == "MUERTO",
+        })
+    return salida
+
+
+def _medicion(**cambios) -> dict:
+    import hashlib
+
+    base = {
+        "objetivo": "internal/domain/money/money.go",
+        "objetivo_sha256": hashlib.sha256((RAIZ / "internal/domain/money/money.go").read_bytes()).hexdigest(),
+        "paquete_pruebas": "./tests/unit/domain",
+        "linea_base": True,
+        "mutantes": _mutantes(),
+        "validos": 5,
+        "muertos": 5,
+        "puntuacion": 1.0,
+        "umbral": 0.8,
+        "supervivientes": [],
+        "invalidos": [],
+    }
+    base.update(cambios)
+    return base
+
+
+class MutacionMedicionReal(unittest.TestCase):
+    """La decision se basa en la medicion real de `mutacion_go.py`, sin relajar umbrales."""
+
+    def _evaluar(self, datos) -> dict:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "medicion.json"
+            if datos is not None:
+                ruta.write_text(json.dumps(datos), encoding="utf-8")
+            return evaluar_mutacion.evaluar_medicion(ruta)
+
+    def test_medicion_completa_es_pass(self) -> None:
+        decision = self._evaluar(_medicion())
+        self.assertEqual(decision["estado"], "MUTACION_REAL_PASS")
+        self.assertEqual(decision["motivos"], [])
+
+    def test_objetivo_con_separadores_windows_se_normaliza(self) -> None:
+        decision = self._evaluar(_medicion(objetivo="internal\\domain\\money\\money.go"))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_PASS")
+
+    def _motivos(self, **cambios) -> list[str]:
+        decision = self._evaluar(_medicion(**cambios))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL", decision)
+        return decision["motivos"]
+
+    def test_sin_linea_base_no_es_pass(self) -> None:
+        self.assertIn("linea_base_no_verificada", self._motivos(linea_base=False))
+
+    def test_sin_mutantes_individuales_no_es_pass(self) -> None:
+        self.assertIn("mutantes_individuales_ausentes", self._motivos(mutantes=[]))
+
+    def test_identificadores_duplicados_o_desconocidos_no_son_pass(self) -> None:
+        duplicado = _mutantes()
+        duplicado[1]["id"] = "M1"
+        self.assertIn("identificadores_de_mutantes_incoherentes", self._motivos(mutantes=duplicado))
+        ajeno = _mutantes()
+        ajeno[0]["id"] = "M99"
+        self.assertIn("identificadores_de_mutantes_incoherentes", self._motivos(mutantes=ajeno))
+        self.assertIn("identificadores_de_mutantes_incoherentes", self._motivos(mutantes=_mutantes()[:4]))
+
+    def test_totales_agregados_contradictorios_no_son_pass(self) -> None:
+        motivos = self._motivos(validos=5, muertos=5, mutantes=_mutantes({"M3": "SUPERVIVIENTE"}))
+        self.assertIn("totales_incoherentes_con_los_mutantes", motivos)
+        self.assertIn("puntuacion_incoherente_con_los_mutantes", motivos)
+        self.assertIn("listas_incoherentes_con_los_mutantes", motivos)
+
+    def test_puntuacion_inflada_no_es_pass(self) -> None:
+        motivos = self._motivos(mutantes=_mutantes({"M2": "SUPERVIVIENTE"}), validos=5, muertos=4, puntuacion=1.0,
+                                supervivientes=["M2"])
+        self.assertIn("puntuacion_incoherente_con_los_mutantes", motivos)
+
+    def test_error_de_infraestructura_no_cuenta_como_eliminado(self) -> None:
+        motivos = self._motivos(mutantes=_mutantes({"M4": "ERROR_INFRA"}), validos=4, muertos=4, puntuacion=1.0,
+                                invalidos=["M4"])
+        self.assertIn("error_de_infraestructura_no_cuenta_como_eliminado", motivos)
+        self.assertIn("mutantes_validos_insuficientes", motivos)
+
+    def test_muerto_sin_evidencia_de_fallo_de_prueba_no_es_pass(self) -> None:
+        sin = _mutantes()
+        sin[2]["evidencia_fallo_de_prueba"] = False
+        self.assertIn("mutante_muerto_sin_evidencia_de_fallo_de_prueba", self._motivos(mutantes=sin))
+        rc0 = _mutantes()
+        rc0[2]["rc"] = 0
+        self.assertIn("mutante_muerto_sin_evidencia_de_fallo_de_prueba", self._motivos(mutantes=rc0))
+
+    def test_hash_del_codigo_evaluado_debe_coincidir(self) -> None:
+        self.assertIn("objetivo_sha256_no_coincide_con_el_codigo_evaluado", self._motivos(objetivo_sha256="0" * 64))
+
+    def test_cli_falla_con_exit_1_si_no_hay_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            base = Path(temporal)
+            (base / "m.json").write_text(json.dumps(_medicion(umbral=0.5)), encoding="utf-8")
+            self.assertEqual(1, evaluar_mutacion.main(["--medicion", str(base / "m.json"), "--json", str(base / "o.json")]))
+            self.assertEqual("MUTACION_REAL_FAIL", json.loads((base / "o.json").read_text(encoding="utf-8"))["estado"])
+            self.assertEqual(1, evaluar_mutacion.main(["--medicion", str(base / "no-existe.json"), "--json", str(base / "o2.json")]))
+            self.assertEqual("BLOCKED_TECNICO_MUTACION", json.loads((base / "o2.json").read_text(encoding="utf-8"))["estado"])
+
+    def test_medicion_ausente_queda_bloqueada_no_pass(self) -> None:
+        decision = self._evaluar(None)
+        self.assertEqual(decision["estado"], "BLOCKED_TECNICO_MUTACION")
+
+    def test_superviviente_falla(self) -> None:
+        decision = self._evaluar(_medicion(muertos=4, puntuacion=0.8, supervivientes=["M3"]))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL")
+        self.assertIn("mutantes_supervivientes", decision["motivos"])
+
+    def test_umbral_rebajado_se_rechaza(self) -> None:
+        decision = self._evaluar(_medicion(umbral=0.5))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL")
+        self.assertIn("umbral_inferior_al_minimo", decision["motivos"])
+
+    def test_pocos_mutantes_validos_se_rechaza(self) -> None:
+        decision = self._evaluar(_medicion(validos=3, muertos=3))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL")
+        self.assertIn("mutantes_validos_insuficientes", decision["motivos"])
+
+    def test_mutantes_invalidos_se_rechazan(self) -> None:
+        decision = self._evaluar(_medicion(invalidos=["M2"]))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL")
+        self.assertIn("mutantes_invalidos", decision["motivos"])
+
+    def test_objetivo_distinto_se_rechaza(self) -> None:
+        decision = self._evaluar(_medicion(objetivo="internal/domain/otro.go"))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL")
+        self.assertIn("objetivo_inesperado_o_inexistente", decision["motivos"])
+
+    def test_puntuacion_baja_se_rechaza(self) -> None:
+        decision = self._evaluar(_medicion(muertos=3, puntuacion=0.6))
+        self.assertEqual(decision["estado"], "MUTACION_REAL_FAIL")
+        self.assertIn("puntuacion_inferior_al_umbral", decision["motivos"])
+
+    def test_cli_con_medicion_publica_alcance_y_conserva_la_via_alternativa(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            base = Path(temporal)
+            (base / "m.json").write_text(json.dumps(_medicion()), encoding="utf-8")
+            codigo = evaluar_mutacion.main(["--medicion", str(base / "m.json"), "--json", str(base / "out.json")])
+            self.assertEqual(codigo, 0)
+            salida = json.loads((base / "out.json").read_text(encoding="utf-8"))
+            self.assertEqual(salida["estado"], "MUTACION_REAL_PASS")
+            self.assertTrue(salida["metricas_publicadas"])
+            self.assertIn("evaluacion_go_mutesting", salida)
+            self.assertIn("NO se mutan", salida["alcance"])
+
+    def test_hardening_reporta_la_medicion_y_su_alcance(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            base = Path(temporal)
+            artefactos = _crear_artefactos(base, ["calidad"])
+            salida = {"estado": "MUTACION_REAL_PASS", "motivos": [], "medicion": _medicion(),
+                      "metricas_publicadas": True, "alcance": "solo money.go; los demas NO se mutan"}
+            (artefactos / f"mutacion-{SHA}" / "mutacion.json").write_text(json.dumps(salida), encoding="utf-8")
+            reporte = hardening_report.construir(_needs({}), PERFIL_COMPLETO, artefactos, SHA, "refs/heads/x", "")
+            self.assertEqual(reporte["mutacion"]["estado"], "MUTACION_REAL_PASS")
+            self.assertEqual(reporte["mutacion"]["medicion"]["muertos"], 5)
+            self.assertTrue(any("solo sobre internal/domain/money/money.go" in r for r in reporte["riesgos_residuales"]))
+            self.assertFalse(any("BLOCKED_TECNICO_MUTACION" in r for r in reporte["riesgos_residuales"]))
+
+
 class ReglasSemgrep(unittest.TestCase):
     def test_fixture_valido_pasa(self) -> None:
         with tempfile.TemporaryDirectory() as temporal:
