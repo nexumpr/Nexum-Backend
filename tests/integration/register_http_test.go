@@ -88,7 +88,7 @@ const integrationRegisterBody = `{"name":"Dos Nodos","email":"dos-nodos@example.
 	`"recurringExpenses":[` +
 	`{"concept":"Internet","amount":"699.00","frequency":"monthly","category":"Servicios","type":"fixed"},` +
 	`{"concept":"Transporte","amount":"300.00","frequency":"weekly","category":"Transporte","type":"fixed"}],` +
-	`"privacy":{"accepted":true,"noticeVersion":"2026-11"},` +
+	`"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"},` +
 	`"client":{"locale":"es-MX","timeZone":"America/Mexico_City"}}`
 
 func TestRegisterHTTPTwoInstancesSameKeyReplay(t *testing.T) {
@@ -167,7 +167,7 @@ func TestRegisterHTTPRespuesta201Completa(t *testing.T) {
 			t.Fatalf("tipo inesperado en el compromiso %d: %q", i, response.RecurringPayments[i].Type)
 		}
 	}
-	if response.Consent.NoticeVersion != "2026-11" || !response.Consent.AcceptedByServer {
+	if response.Consent.NoticeVersion != "2026-11-v3" || !response.Consent.AcceptedByServer {
 		t.Fatalf("bloque consent inesperado: %+v", response.Consent)
 	}
 	if response.Onboarding.Microphone != "pending" || response.Onboarding.Configured {

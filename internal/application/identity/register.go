@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nexumpr/Nexum-Backend/internal/application/privacy"
 	domain "github.com/nexumpr/Nexum-Backend/internal/domain/identity"
 	"github.com/nexumpr/Nexum-Backend/internal/ports"
 	"github.com/nexumpr/Nexum-Backend/pkg/httputil"
@@ -207,6 +208,8 @@ type RegistrationRecord struct {
 	Income                  RegistrationIncome
 	RecurringExpenses       []RegistrationExpense
 	ConsentNoticeVersion    string
+	ConsentNoticeSHA256     string
+	ConsentScope            string
 	ConsentAcceptedAt       time.Time
 	EmailVerified           bool
 	Version                 int64
@@ -362,6 +365,11 @@ func ValidateRegisterCommand(in RegisterCommand) (validatedRegister, error) {
 	}
 	if !in.Privacy.Accepted {
 		return out, &FieldViolation{Field: "privacy.accepted", Reason: "must_be_true", Business: true}
+	}
+	// Solo versiones publicadas conocidas, con coincidencia exacta (sin recortes ni cambios de
+	// mayúsculas). Es el mismo tipo de error de negocio (422) que usa el resto del campo.
+	if _, ok := privacy.BuscarVersionPublicada(in.Privacy.NoticeVersion); !ok {
+		return out, &FieldViolation{Field: "privacy.noticeVersion", Reason: "unknown_version", Business: true}
 	}
 	out.privacy = PrivacyCommand{Accepted: true, NoticeVersion: privacyVersion}
 
@@ -612,6 +620,8 @@ func buildRecord(registration *domain.Registration) RegistrationRecord {
 
 	onboarding := registration.Onboarding()
 
+	// La versión ya se validó contra el conjunto publicado; si faltara, la evidencia queda vacía.
+	noticeVersion, _ := privacy.BuscarVersionPublicada(registration.PrivacyNoticeVersion())
 	return RegistrationRecord{
 		UserID:       registration.UserID(),
 		Email:        registration.Email(),
@@ -624,6 +634,8 @@ func buildRecord(registration *domain.Registration) RegistrationRecord {
 		},
 		RecurringExpenses:       persisted,
 		ConsentNoticeVersion:    registration.PrivacyNoticeVersion(),
+		ConsentNoticeSHA256:     noticeVersion.SHA256,
+		ConsentScope:            noticeVersion.Scope,
 		ConsentAcceptedAt:       registration.PrivacyAcceptedAt(),
 		EmailVerified:           registration.EmailVerified(),
 		Version:                 registration.Version(),

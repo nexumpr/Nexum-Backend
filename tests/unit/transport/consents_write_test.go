@@ -78,7 +78,7 @@ func e017HTTPPeticion(token, cuerpo string) *http.Request {
 }
 
 func e017HTTPCuerpoValido() string {
-	return `{"noticeVersion":"2026-11","purpose":"notifications","granted":true}`
+	return `{"noticeVersion":"2026-11-v3","purpose":"notifications","granted":true}`
 }
 
 // TestE017HTTPCreaConsentimiento201 cubre el caso feliz: 201 con el objeto `Consent` de cinco
@@ -110,7 +110,7 @@ func TestE017HTTPCreaConsentimiento201(t *testing.T) {
 			t.Fatalf("falta el campo requerido %q en %v", requerida, cuerpo)
 		}
 	}
-	if cuerpo["id"] != e017HTTPID || cuerpo["noticeVersion"] != "2026-11" || cuerpo["purpose"] != "notifications" {
+	if cuerpo["id"] != e017HTTPID || cuerpo["noticeVersion"] != "2026-11-v3" || cuerpo["purpose"] != "notifications" {
 		t.Fatalf("valores del contrato incorrectos: %v", cuerpo)
 	}
 	if granted, ok := cuerpo["granted"].(bool); !ok || !granted {
@@ -145,7 +145,7 @@ func TestE017HTTPGrantedFalseEsValido(t *testing.T) {
 	escritor := &e017HTTPEscritor{}
 	rec := httptest.NewRecorder()
 	e017HTTPHandler(escritor).ServeHTTP(rec, e017HTTPPeticion("jwt-valido",
-		`{"noticeVersion":"2026-11","purpose":"analytics","granted":false}`))
+		`{"noticeVersion":"2026-11-v3","purpose":"analytics","granted":false}`))
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("esperado 201, obtenido %d (%s)", rec.Code, rec.Body.String())
@@ -161,8 +161,8 @@ func TestE017HTTPGrantedFalseEsValido(t *testing.T) {
 // TestE017HTTPGrantedAusenteEs422: sin `granted` (o con `null`) no se registra nada.
 func TestE017HTTPGrantedAusenteEs422(t *testing.T) {
 	casos := []string{
-		`{"noticeVersion":"2026-11","purpose":"analytics"}`,
-		`{"noticeVersion":"2026-11","purpose":"analytics","granted":null}`,
+		`{"noticeVersion":"2026-11-v3","purpose":"analytics"}`,
+		`{"noticeVersion":"2026-11-v3","purpose":"analytics","granted":null}`,
 	}
 	for _, cuerpo := range casos {
 		escritor := &e017HTTPEscritor{}
@@ -183,10 +183,13 @@ func TestE017HTTPGrantedAusenteEs422(t *testing.T) {
 // TestE017HTTPPropositoOVersionInvalidos: enum cerrado y rango de la versión del aviso -> 422.
 func TestE017HTTPPropositoOVersionInvalidos(t *testing.T) {
 	casos := []string{
-		`{"noticeVersion":"2026-11","purpose":"marketing","granted":true}`,
-		`{"noticeVersion":"2026-11","purpose":"PrivacyNotice","granted":true}`,
+		`{"noticeVersion":"2026-11-v3","purpose":"marketing","granted":true}`,
+		`{"noticeVersion":"2026-11-v3","purpose":"PrivacyNotice","granted":true}`,
 		`{"noticeVersion":"","purpose":"notifications","granted":true}`,
 		`{"noticeVersion":"   ","purpose":"notifications","granted":true}`,
+		`{"noticeVersion":"2026-11-V3","purpose":"notifications","granted":true}`,
+		`{"noticeVersion":" 2026-11-v3","purpose":"notifications","granted":true}`,
+		`{"noticeVersion":"2026-11","purpose":"notifications","granted":true}`,
 		`{"noticeVersion":"` + strings.Repeat("v", appPrivacy.ConsentNoticeVersionMaxLength+1) + `","purpose":"notifications","granted":true}`,
 	}
 	for _, cuerpo := range casos {
@@ -201,13 +204,13 @@ func TestE017HTTPPropositoOVersionInvalidos(t *testing.T) {
 		}
 	}
 
-	// El límite exacto (50 caracteres) sí es válido.
+	// Una versión con forma válida de 50 caracteres pero no publicada también es 422.
 	escritor := &e017HTTPEscritor{}
 	rec := httptest.NewRecorder()
 	e017HTTPHandler(escritor).ServeHTTP(rec, e017HTTPPeticion("jwt-valido",
 		`{"noticeVersion":"`+strings.Repeat("v", appPrivacy.ConsentNoticeVersionMaxLength)+`","purpose":"notifications","granted":true}`))
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("50 caracteres deben aceptarse, obtenido %d (%s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("version no publicada debe ser 422, obtenido %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 
@@ -219,9 +222,9 @@ func TestE017HTTPCuerpoInvalidoEs400(t *testing.T) {
 		cuerpo      string
 		contentType string
 	}{
-		{"json truncado", `{"noticeVersion":"2026-11"`, ""},
-		{"campo desconocido", `{"noticeVersion":"2026-11","purpose":"analytics","granted":true,"source":"api"}`, ""},
-		{"granted no booleano", `{"noticeVersion":"2026-11","purpose":"analytics","granted":"true"}`, ""},
+		{"json truncado", `{"noticeVersion":"2026-11-v3"`, ""},
+		{"campo desconocido", `{"noticeVersion":"2026-11-v3","purpose":"analytics","granted":true,"source":"api"}`, ""},
+		{"granted no booleano", `{"noticeVersion":"2026-11-v3","purpose":"analytics","granted":"true"}`, ""},
 		{"cuerpo vacio", ``, ""},
 		{"datos concatenados", e017HTTPCuerpoValido() + `{}`, ""},
 		{"content-type no json", e017HTTPCuerpoValido(), "text/plain"},
@@ -351,7 +354,7 @@ func TestE017HTTPAislamientoDeIdentidad(t *testing.T) {
 	escritor = &e017HTTPEscritor{}
 	rec = httptest.NewRecorder()
 	e017HTTPHandler(escritor).ServeHTTP(rec, e017HTTPPeticion("jwt-valido",
-		`{"noticeVersion":"2026-11","purpose":"notifications","granted":true,"userId":"`+e004HTTPOtroUser+`"}`))
+		`{"noticeVersion":"2026-11-v3","purpose":"notifications","granted":true,"userId":"`+e004HTTPOtroUser+`"}`))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("un userId en el cuerpo debe rechazarse con 400, obtenido %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -414,7 +417,7 @@ func TestE017HTTPLogsSinDatosPersonales(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	e017HTTPHandlerConLogger(escritor, logger).ServeHTTP(rec,
-		e017HTTPPeticion("jwt-valido", `{"noticeVersion":"2031-07","purpose":"analytics","granted":true}`))
+		e017HTTPPeticion("jwt-valido", `{"noticeVersion":"2026-11-v2","purpose":"analytics","granted":true}`))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("esperado 503, obtenido %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -422,7 +425,7 @@ func TestE017HTTPLogsSinDatosPersonales(t *testing.T) {
 		t.Fatal("el fallo de persistencia debe registrarse para diagnostico")
 	}
 	salida := registro.String()
-	for _, prohibido := range []string{e004HTTPUsuario, "2031-07", "analytics", "granted"} {
+	for _, prohibido := range []string{e004HTTPUsuario, "2026-11-v2", "analytics", "granted"} {
 		if strings.Contains(salida, prohibido) {
 			t.Fatalf("el log no debe contener %q: %s", prohibido, salida)
 		}

@@ -1,7 +1,9 @@
 package privacy
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -13,6 +15,12 @@ import (
 //
 //go:embed aviso_2026_11_v3.txt
 var contenidoAviso string
+
+// contenidoAvisoV2 es el aviso 2026-11-v2. Solo se embebe para conocer su SHA-256
+// y registrar la evidencia de consentimientos históricos; ya no es el vigente.
+//
+//go:embed aviso_2026_11_v2.txt
+var contenidoAvisoV2 string
 
 const (
 	// VersionAviso es el identificador contractual de la versión.
@@ -117,3 +125,48 @@ func (p Proveedor) Current() (Notice, error) { return AvisoVigente(p.EffectiveAt
 
 // Contenido expone el texto íntegro para pruebas de hash.
 func Contenido() string { return contenidoAviso }
+
+const (
+	// VersionAvisoV2 es la versión previa, todavía aceptable por clientes que no se actualizaron.
+	VersionAvisoV2 = "2026-11-v2"
+
+	// ScopeCuentaIngresoBase es el alcance que realmente cubre el texto de v2: cuenta e
+	// ingreso base (v2 §2.1/§2.2 excluye movimientos, presupuestos, metas y demás datos).
+	ScopeCuentaIngresoBase = "account,base-income"
+
+	// ScopeCuentaDatosFinancieros es el alcance de v3, cuya sección 3.2 declara los datos
+	// financieros y cuya sección 6 describe el consentimiento expreso sobre ellos.
+	ScopeCuentaDatosFinancieros = "account,financial-data"
+)
+
+// VersionPublicada describe una versión del aviso conocida por el servidor. Sus campos son
+// internos: sirven para validar y para dejar evidencia; no se exponen en la API.
+type VersionPublicada struct {
+	Version string
+	SHA256  string
+	Scope   string
+}
+
+func sha256Hex(texto string) string {
+	suma := sha256.Sum256([]byte(texto))
+	return hex.EncodeToString(suma[:])
+}
+
+// VersionesPublicadas devuelve el conjunto cerrado de versiones que el servidor acepta
+// (comparación exacta, sensible a mayúsculas y sin recortes): v2 y v3.
+func VersionesPublicadas() []VersionPublicada {
+	return []VersionPublicada{
+		{Version: VersionAvisoV2, SHA256: sha256Hex(contenidoAvisoV2), Scope: ScopeCuentaIngresoBase},
+		{Version: VersionAviso, SHA256: sha256Hex(contenidoAviso), Scope: ScopeCuentaDatosFinancieros},
+	}
+}
+
+// BuscarVersionPublicada resuelve una versión por coincidencia exacta.
+func BuscarVersionPublicada(version string) (VersionPublicada, bool) {
+	for _, v := range VersionesPublicadas() {
+		if v.Version == version {
+			return v, true
+		}
+	}
+	return VersionPublicada{}, false
+}

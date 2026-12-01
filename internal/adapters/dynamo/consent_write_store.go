@@ -95,6 +95,13 @@ func (s *ConsentWriteStore) AppendConsent(ctx context.Context, decision appPriva
 		"source":        stringAttr(source),
 		"createdAt":     stringAttr(createdAt.Format(time.RFC3339Nano)),
 	}
+	// Evidencia interna (no expuesta por la API) en el mismo PutItem condicional.
+	if decision.NoticeSHA256 != "" {
+		item["noticeSha256"] = stringAttr(decision.NoticeSHA256)
+	}
+	if decision.Scope != "" {
+		item["scope"] = stringAttr(decision.Scope)
+	}
 
 	_, err := s.client.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName:           aws.String(s.table),

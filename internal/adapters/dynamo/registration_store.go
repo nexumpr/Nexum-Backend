@@ -195,6 +195,14 @@ func (s *RegistrationStore) createOrReplay(
 		"createdAt":        stringAttr(createdAt),
 		"version":          numberAttr(1),
 	}
+	// Evidencia interna del consentimiento expreso (no expuesta por la API); se escribe en el
+	// mismo item de la transacción existente.
+	if write.record.ConsentNoticeSHA256 != "" {
+		consentItem["noticeSha256"] = stringAttr(write.record.ConsentNoticeSHA256)
+	}
+	if write.record.ConsentScope != "" {
+		consentItem["scope"] = stringAttr(write.record.ConsentScope)
+	}
 
 	onboardingItem := map[string]types.AttributeValue{
 		"PK":            stringAttr(onboardingPK),
