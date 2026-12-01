@@ -89,8 +89,10 @@ foreach ($p in @($guardia, $Base, $Release)) { if (-not (Test-Path $p)) { Fallo 
 if (-not (Test-Path $Custodia)) { Fallo "no existe la custodia $Custodia" }
 
 $argsGuardiaBase = @($guardia, '--env-dir', $envAbs)
-foreach ($p in $Permitir) { $argsGuardiaBase += @('--permitir', $p) }
-foreach ($w in $PermitirWaf) { $argsGuardiaBase += @('--permitir-waf-cambio', $w) }
+# Con `pwsh -File` un parametro de tipo arreglo llega como una sola cadena: se admite `;` como separador
+# entre autorizaciones (`ADDR|acciones|atributos;ADDR2|acciones`). `;` no aparece en la sintaxis de la guardia.
+foreach ($p in $Permitir) { foreach ($q in ($p -split ';')) { if ($q.Trim()) { $argsGuardiaBase += @('--permitir', $q.Trim()) } } }
+foreach ($w in $PermitirWaf) { foreach ($q in ($w -split ';')) { if ($q.Trim()) { $argsGuardiaBase += @('--permitir-waf-cambio', $q.Trim()) } } }
 $argsGuardiaBase += @('--max-creates', $MaxCreates)
 
 if ($Modo -eq 'plan') {
