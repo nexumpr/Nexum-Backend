@@ -15,6 +15,7 @@ Salida: JSON con `estado` = VIABLE | BLOCKED_TECNICO_MUTACION y la lista de razo
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import sys
@@ -118,6 +119,60 @@ MUTANTES_VALIDOS_MINIMOS = 5
 OBJETIVO_ESPERADO = "internal/domain/money/money.go"
 
 
+ESTADOS_MUTANTE = {"MUERTO", "SUPERVIVIENTE", "INVALIDO", "NO_APLICADO", "ERROR_INFRA"}
+
+
+def _ids_esperados() -> set[str]:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import mutacion_go  # noqa: PLC0415 (la herramienta define los mutantes)
+    finally:
+        sys.path.pop(0)
+    return {m[0] for m in mutacion_go.MUTANTES}
+
+
+def _incoherencias(datos: dict) -> list[str]:
+    """Contradicciones internas de la medicion: cualquiera de ellas impide el PASS."""
+    motivos: list[str] = []
+    if datos.get("linea_base") is not True:
+        motivos.append("linea_base_no_verificada")
+    mutantes = datos.get("mutantes")
+    if not isinstance(mutantes, list) or not mutantes:
+        return motivos + ["mutantes_individuales_ausentes"]
+    ids = [m.get("id") for m in mutantes if isinstance(m, dict)]
+    if len(ids) != len(mutantes) or len(set(ids)) != len(ids) or set(ids) != _ids_esperados():
+        motivos.append("identificadores_de_mutantes_incoherentes")
+    estados = [m.get("estado") for m in mutantes if isinstance(m, dict)]
+    if any(e not in ESTADOS_MUTANTE for e in estados):
+        motivos.append("estado_de_mutante_desconocido")
+    muertos = [m for m in mutantes if isinstance(m, dict) and m.get("estado") == "MUERTO"]
+    superv = sorted(str(m.get("id")) for m in mutantes if isinstance(m, dict) and m.get("estado") == "SUPERVIVIENTE")
+    malos = sorted(
+        str(m.get("id"))
+        for m in mutantes
+        if isinstance(m, dict) and m.get("estado") in {"INVALIDO", "NO_APLICADO", "ERROR_INFRA"}
+    )
+    if any(e == "ERROR_INFRA" for e in estados):
+        motivos.append("error_de_infraestructura_no_cuenta_como_eliminado")
+    if any(m.get("evidencia_fallo_de_prueba") is not True or m.get("rc") in (0, None) for m in muertos):
+        motivos.append("mutante_muerto_sin_evidencia_de_fallo_de_prueba")
+    validos = len(muertos) + len(superv)
+    if datos.get("validos") != validos or datos.get("muertos") != len(muertos):
+        motivos.append("totales_incoherentes_con_los_mutantes")
+    esperada = round(len(muertos) / validos, 4) if validos else 0.0
+    if datos.get("puntuacion") != esperada:
+        motivos.append("puntuacion_incoherente_con_los_mutantes")
+    if sorted(datos.get("supervivientes") or []) != superv or sorted(datos.get("invalidos") or []) != malos:
+        motivos.append("listas_incoherentes_con_los_mutantes")
+    try:
+        actual = hashlib.sha256((RAIZ / OBJETIVO_ESPERADO).read_bytes()).hexdigest()
+    except OSError:
+        actual = None
+    if datos.get("objetivo_sha256") != actual:
+        motivos.append("objetivo_sha256_no_coincide_con_el_codigo_evaluado")
+    return motivos
+
+
 def evaluar_medicion(ruta: Path) -> dict:
     """Decide sobre una MEDICION real producida por `mutacion_go.py --json`.
 
@@ -151,6 +206,7 @@ def evaluar_medicion(ruta: Path) -> dict:
         motivos.append("mutantes_invalidos")
     if not isinstance(puntuacion, (int, float)) or puntuacion < UMBRAL_MINIMO:
         motivos.append("puntuacion_inferior_al_umbral")
+    motivos += _incoherencias(datos)
     motivos = sorted(set(motivos))
     resumen = {
         "objetivo": datos.get("objetivo"),
@@ -203,6 +259,10 @@ def main(argv: list[str] | None = None) -> int:
         ruta = Path(args.json)
         ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text(texto + "\n", encoding="utf-8")
+    # Con medicion aportada, cualquier estado distinto de PASS bloquea el CI (fallo cerrado).
+    if args.medicion and reporte["estado"] != "MUTACION_REAL_PASS":
+        print(f"MUTACION_NO_ACREDITADA estado={reporte['estado']} motivos={reporte['motivos']}", file=sys.stderr)
+        return 1
     return 0
 
 

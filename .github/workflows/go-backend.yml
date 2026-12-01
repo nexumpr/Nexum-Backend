@@ -151,10 +151,14 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: Evaluacion de mutation testing (decision determinista)
+      - name: Evaluacion de mutation testing (decision determinista, falla cerrado)
+        # Corre aunque la medicion haya fallado para dejar el veredicto publicado; sale con 1
+        # si la medicion falta, es incoherente o no es MUTACION_REAL_PASS (bloquea el job).
+        if: ${{ !cancelled() }}
         run: python3 herramientas/evaluar_mutacion.py --medicion mutacion-medicion.json --json mutacion.json
 
       - name: Publicar evaluacion de mutacion
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mutacion-${{ github.sha }}
