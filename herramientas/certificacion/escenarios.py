@@ -2350,7 +2350,7 @@ def e062(ctx: n.Contexto) -> None:
         return
     antes = ctx.pedir("E061", ruta="/api/v1/notifications?limit=100", token=ctx.a.access)
     unread_antes = antes.campo("unreadCount") if antes.codigo == 200 else None
-    p = ctx.pedir("E062", ruta=f"/api/v1/notifications/{notificacion}/read", token=ctx.a.access, cuerpo={})
+    p = ctx.pedir("E062", ruta=f"/api/v1/notifications/{notificacion}/read", token=ctx.a.access)
     if not _exigir(ctx, "E062", p, r, (200,)):
         return
     r.ok("isRead true") if p.campo("isRead") is True else r.fallo(
@@ -2364,14 +2364,14 @@ def e062(ctx: n.Contexto) -> None:
         r.ok("unreadCount decrementa") if despues.campo("unreadCount") == unread_antes - 1 else r.fallo(
             "unreadCount decrementa", f"{unread_antes}->{despues.campo('unreadCount')}", n.CONTENT_MISMATCH
         )
-    repetida = ctx.pedir("E062", ruta=f"/api/v1/notifications/{notificacion}/read", token=ctx.a.access, cuerpo={})
+    repetida = ctx.pedir("E062", ruta=f"/api/v1/notifications/{notificacion}/read", token=ctx.a.access)
     if _exigir(ctx, "E062", repetida, r, (200,)):
         r.ok("marcar leída es idempotente")
     if _sesion_b(ctx, r):
-        ajeno = ctx.pedir("E062", ruta=f"/api/v1/notifications/{notificacion}/read", token=ctx.b.access, cuerpo={})
+        ajeno = ctx.pedir("E062", ruta=f"/api/v1/notifications/{notificacion}/read", token=ctx.b.access)
         if _exigir(ctx, "E062", ajeno, r, (404,)):
             r.ok("ID de A no afectable por B")
-    invalido = ctx.pedir("E062", ruta="/api/v1/notifications/no-uuid/read", token=ctx.a.access, cuerpo={})
+    invalido = ctx.pedir("E062", ruta="/api/v1/notifications/no-uuid/read", token=ctx.a.access)
     if _exigir(ctx, "E062", invalido, r, (400,)):
         r.ok("UUID inválido rechazado")
 
@@ -2382,7 +2382,7 @@ def e063(ctx: n.Contexto) -> None:
         return
     if not _sesion_a(ctx, r):
         return
-    p = ctx.pedir("E063", token=ctx.a.access, cuerpo={})
+    p = ctx.pedir("E063", token=ctx.a.access)
     if not _exigir(ctx, "E063", p, r, (202,)):
         return
     r.ok("202 de aceptación")
@@ -2765,7 +2765,11 @@ def e014(ctx: n.Contexto) -> None:
         return
     if not _sesion_a(ctx, r):
         return
-    p = ctx.pedir("E014", token=ctx.a.access)
+    p = ctx.pedir(
+        "E014",
+        token=ctx.a.access,
+        cuerpo={"confirmation": "DELETE_MY_ACCOUNT", "currentPassword": ctx.a.password},
+    )
     if not _exigir(ctx, "E014", p, r, (202,)):
         return
     solicitud = _identificador(p, "requestId", "deletionRequestId")
