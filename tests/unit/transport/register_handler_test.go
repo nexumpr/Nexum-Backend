@@ -77,14 +77,14 @@ const syntheticPhrase = "ExamplePassphrase#2026"
 const validRegisterBody = `{"name":"Usuario Ejemplo","email":"usuario@example.invalid","password":"` + syntheticPhrase + `",` +
 	`"income":{"amount":"12000.00","frequency":"monthly"},` +
 	`"recurringExpenses":[{"concept":"Internet","amount":"699.00","frequency":"monthly","category":"Servicios","type":"fixed"}],` +
-	`"privacy":{"accepted":true,"noticeVersion":"2026-11"},` +
+	`"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"},` +
 	`"client":{"locale":"es-MX","timeZone":"America/Mexico_City"}}`
 
 // Cuerpo sin gastos recurrentes: la lista vacia es valida.
 const emptyExpensesRegisterBody = `{"name":"Sin Gastos","email":"sin.gastos@example.invalid","password":"` + syntheticPhrase + `",` +
 	`"income":{"amount":"9500.50","frequency":"fortnightly"},` +
 	`"recurringExpenses":[],` +
-	`"privacy":{"accepted":true,"noticeVersion":"2026-11"}}`
+	`"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"}}`
 
 func registerRequest(body, key string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
@@ -156,7 +156,7 @@ func TestRegisterHandlerCreated(t *testing.T) {
 	if len(response.RecurringPayments) != 1 {
 		t.Fatalf("compromisos esperados 1, hay %d", len(response.RecurringPayments))
 	}
-	if response.Consent.NoticeVersion != "2026-11" || !response.Consent.AcceptedByServer {
+	if response.Consent.NoticeVersion != "2026-11-v3" || !response.Consent.AcceptedByServer {
 		t.Fatalf("consentimiento inesperado: %+v", response.Consent)
 	}
 	if response.Onboarding.Configured || response.Onboarding.Microphone != "pending" {
@@ -284,7 +284,7 @@ func TestRegisterHandlerRejectsLegacyFields(t *testing.T) {
 	for _, sufijo := range []string{
 		`,"displayName":"Otro"`,
 		`,"privacyAccepted":true`,
-		`,"privacyNoticeVersion":"2026-11"`,
+		`,"privacyNoticeVersion":"2026-11-v3"`,
 		`,"signupIncomeMonthly":12000`,
 		`,"signupFixedMonthly":699`,
 		`,"userId":"018f90ef-08e5-4a68-b09f-000000000001"`,
@@ -339,11 +339,11 @@ func TestRegisterHandlerBloquesObligatoriosAusentes(t *testing.T) {
 		body  string
 		field string
 	}{
-		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","recurringExpenses":[],"privacy":{"accepted":true,"noticeVersion":"2026-11"}}`, "income"},
-		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"amount":"1.00","frequency":"monthly"},"privacy":{"accepted":true,"noticeVersion":"2026-11"}}`, "recurringExpenses"},
+		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","recurringExpenses":[],"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"}}`, "income"},
+		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"amount":"1.00","frequency":"monthly"},"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"}}`, "recurringExpenses"},
 		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"amount":"1.00","frequency":"monthly"},"recurringExpenses":[]}`, "privacy"},
-		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"frequency":"monthly"},"recurringExpenses":[],"privacy":{"accepted":true,"noticeVersion":"2026-11"}}`, "income.amount"},
-		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"amount":"1.00"},"recurringExpenses":[],"privacy":{"accepted":true,"noticeVersion":"2026-11"}}`, "income.frequency"},
+		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"frequency":"monthly"},"recurringExpenses":[],"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"}}`, "income.amount"},
+		{`{"name":"X","email":"a@b.invalid","password":"` + syntheticPhrase + `","income":{"amount":"1.00"},"recurringExpenses":[],"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"}}`, "income.frequency"},
 	}
 	for _, caso := range casos {
 		rec := serveRegister(f, registerRequest(caso.body, "0123456789abcdef"))

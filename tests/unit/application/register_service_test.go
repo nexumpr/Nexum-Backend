@@ -66,7 +66,7 @@ func validCommand(key string) appIdentity.RegisterCommand {
 		Password:          syntheticPhrase,
 		Income:            appIdentity.IncomeCommand{AmountCents: 1200000, Frequency: "monthly"},
 		RecurringExpenses: []appIdentity.RecurringExpenseCommand{},
-		Privacy:           appIdentity.PrivacyCommand{Accepted: true, NoticeVersion: "2026-11"},
+		Privacy:           appIdentity.PrivacyCommand{Accepted: true, NoticeVersion: "2026-11-v3"},
 		Client:            appIdentity.ClientCommand{Locale: "es-MX", TimeZone: "America/Mexico_City"},
 		IdempotencyKey:    key,
 	}
@@ -132,7 +132,7 @@ func TestRegisterServiceCreaRegistroV602Completo(t *testing.T) {
 		first.Category != "Servicios" || first.Type != "fixed" || first.ID == "" {
 		t.Fatalf("compromiso inesperado: %+v", first)
 	}
-	if response.Consent.NoticeVersion != "2026-11" || !response.Consent.AcceptedByServer {
+	if response.Consent.NoticeVersion != "2026-11-v3" || !response.Consent.AcceptedByServer {
 		t.Fatalf("consentimiento inesperado: %+v", response.Consent)
 	}
 	if _, err := time.Parse(time.RFC3339, response.Consent.AcceptedAt); err != nil {
@@ -158,7 +158,7 @@ func TestRegisterServiceCreaRegistroV602Completo(t *testing.T) {
 	if len(record.RecurringExpenses) != 2 {
 		t.Fatalf("compromisos persistidos esperados 2, hay %d", len(record.RecurringExpenses))
 	}
-	if record.ConsentNoticeVersion != "2026-11" || record.ConsentAcceptedAt.IsZero() {
+	if record.ConsentNoticeVersion != "2026-11-v3" || record.ConsentAcceptedAt.IsZero() {
 		t.Fatalf("consentimiento persistido inesperado: %q %v", record.ConsentNoticeVersion, record.ConsentAcceptedAt)
 	}
 	if record.OnboardingMicrophone != "pending" || record.OnboardingConfigured {
@@ -337,7 +337,7 @@ func TestRegisterServiceRechazaMismaClaveConOtroPayload(t *testing.T) {
 		{"otro gasto", func(c *appIdentity.RegisterCommand) {
 			c.RecurringExpenses = []appIdentity.RecurringExpenseCommand{expenseOf("Luz", 100, "monthly", "Servicios")}
 		}},
-		{"otra version de aviso", func(c *appIdentity.RegisterCommand) { c.Privacy.NoticeVersion = "2026-12" }},
+		{"otra version de aviso", func(c *appIdentity.RegisterCommand) { c.Privacy.NoticeVersion = "2026-11-v2" }},
 		{"otra zona horaria", func(c *appIdentity.RegisterCommand) { c.Client.TimeZone = "Europe/Madrid" }},
 	}
 	for _, caso := range casos {

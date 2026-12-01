@@ -54,6 +54,14 @@ type ConsentDecision struct {
 	RecordedAt    time.Time
 	CreatedAt     time.Time
 	Source        string
+
+	// NoticeSHA256 y Scope son evidencia interna del consentimiento (no forman parte del
+	// objeto `Consent` del contrato): hash del texto de esa versión y alcance que cubre.
+	NoticeSHA256 string
+	Scope        string
+	// NoticeAlias vale "legacy" cuando la versión es el alias transitorio «2026-11»: no hay
+	// hash ni alcance, solo constancia de que no está ligada a un texto verificado.
+	NoticeAlias string
 }
 
 // ConsentWriter es el puerto de persistencia de E017 sobre la tabla única:
@@ -139,6 +147,11 @@ func (s *ConsentsWriteService) Record(ctx context.Context, command ConsentComman
 		return nil, ErrConsentUnavailable
 	}
 
+	publicada, _ := BuscarVersionPublicada(noticeVersion)
+	alias := ""
+	if noticeVersion == AliasLegado {
+		alias = AtributoAliasLegado
+	}
 	decision := ConsentDecision{
 		UserID:        userID,
 		ID:            id,
@@ -148,6 +161,9 @@ func (s *ConsentsWriteService) Record(ctx context.Context, command ConsentComman
 		RecordedAt:    now,
 		CreatedAt:     now,
 		Source:        ConsentSourceAPI,
+		NoticeSHA256:  publicada.SHA256,
+		Scope:         consentScope(publicada, purpose, granted),
+		NoticeAlias:   alias,
 	}
 	if err := s.writer.AppendConsent(ctx, decision); err != nil {
 		switch {
@@ -186,6 +202,13 @@ func NormalizeConsentDecision(noticeVersion, purpose string, granted *bool) (str
 	if version == "" || utf8.RuneCountInString(version) > ConsentNoticeVersionMaxLength || containsControlRune(version) {
 		return "", "", false, ErrConsentDecisionInvalid
 	}
+	// Solo se aceptan versiones publicadas conocidas, con coincidencia exacta.
+	if version != noticeVersion {
+		return "", "", false, ErrConsentDecisionInvalid
+	}
+	if !VersionAdmitida(version) {
+		return "", "", false, ErrConsentDecisionInvalid
+	}
 
 	limpio := strings.TrimSpace(purpose)
 	if !IsConsentPurpose(limpio) {
@@ -198,6 +221,22 @@ func NormalizeConsentDecision(noticeVersion, purpose string, granted *bool) (str
 	}
 
 	return version, limpio, *granted, nil
+}
+
+// consentScope deriva el alcance registrado: el del aviso solo cuando se concede el propio
+// aviso; una denegación no cubre nada y las demás finalidades solo cubren su propósito.
+func consentScope(version VersionPublicada, purpose string, granted bool) string {
+	switch {
+	case version.Scope == "" && purpose == ConsentPurposePrivacyNotice && granted:
+		// Alias legado: sin texto verificado no se atribuye cobertura.
+		return ""
+	case !granted:
+		return "none"
+	case purpose == ConsentPurposePrivacyNotice:
+		return version.Scope
+	default:
+		return purpose
+	}
 }
 
 // containsControlRune rechaza caracteres de control en un texto que se persiste y se devuelve

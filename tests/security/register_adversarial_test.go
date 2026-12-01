@@ -35,7 +35,7 @@ const syntheticPhrase = "ExamplePassphrase#2026"
 const secureRegisterBody = `{"name":"Seguridad","email":"seguridad@example.invalid","password":"` + syntheticPhrase + `",` +
 	`"income":{"amount":"8000.00","frequency":"monthly"},` +
 	`"recurringExpenses":[{"concept":"Renta","amount":"2500.00","frequency":"monthly","category":"Vivienda","type":"fixed"}],` +
-	`"privacy":{"accepted":true,"noticeVersion":"2026-11"}}`
+	`"privacy":{"accepted":true,"noticeVersion":"2026-11-v3"}}`
 
 func newSecurityHandler(t *testing.T, store appIdentity.RegisterStore, logger *slog.Logger) *internalhttp.RegisterHandler {
 	t.Helper()
@@ -167,7 +167,7 @@ func TestRegisterRejectsExcesoDeGastosSinEscribirNada(t *testing.T) {
 		"password":          syntheticPhrase,
 		"income":            map[string]any{"amount": "100.00", "frequency": "monthly"},
 		"recurringExpenses": gastos,
-		"privacy":           map[string]any{"accepted": true, "noticeVersion": "2026-11"},
+		"privacy":           map[string]any{"accepted": true, "noticeVersion": "2026-11-v3"},
 	})
 	if err != nil {
 		t.Fatalf("no se pudo construir el cuerpo: %v", err)

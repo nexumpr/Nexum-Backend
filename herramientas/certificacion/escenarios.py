@@ -12,10 +12,13 @@ Convenciones:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import quote
@@ -218,6 +221,63 @@ def e015(ctx: n.Contexto) -> None:
     )
     r.ok("requiresAcceptance booleano") if isinstance(p.campo("requiresAcceptance"), bool) else r.fallo(
         "requiresAcceptance booleano", "ausente", n.CONTENT_MISMATCH
+    )
+    _verificar_aviso_autorizado(r, version, p.campo("effectiveAt"), contenido)
+
+
+def _referencia_aviso() -> tuple[str, str] | None:
+    """Versión y SHA-256 del aviso autorizado, leídos del repositorio (no se aceptan por parámetro).
+
+    La versión sale de `VersionAviso` en notice.go y el SHA-256 del archivo embebido que el
+    runtime sirve. Devuelve None si no se pueden leer: el escenario falla cerrado.
+    """
+    raiz = Path(__file__).resolve().parents[2] / "internal" / "application" / "privacy"
+    try:
+        fuente = (raiz / "notice.go").read_text(encoding="utf-8")
+        m_ver = re.search(r'VersionAviso\s*=\s*"([^"]+)"', fuente)
+        m_emb = re.search(r"//go:embed\s+(aviso_[A-Za-z0-9_]+\.txt)", fuente)
+        if not m_ver or not m_emb:
+            return None
+        datos = (raiz / m_emb.group(1)).read_bytes()
+    except OSError:
+        return None
+    return m_ver.group(1), hashlib.sha256(datos).hexdigest()
+
+
+def _verificar_aviso_autorizado(r: "n.Resultado", version: Any, efectivo: Any, contenido: Any) -> None:
+    """Exige que la API sirva exactamente el aviso autorizado en el repositorio (versión, SHA-256, fecha)."""
+    ref = _referencia_aviso()
+    if ref is None:
+        r.fallo("referencia del aviso autorizado", "no se pudo leer notice.go/aviso embebido", n.CONTENT_MISMATCH)
+        return
+    version_ref, sha_ref = ref
+    r.ok("versión = aviso autorizado", version_ref) if version == version_ref else r.fallo(
+        "versión = aviso autorizado", f"servida={str(version)[:30]} esperada={version_ref}", n.CONTENT_MISMATCH
+    )
+    if isinstance(contenido, str):
+        sha = hashlib.sha256(contenido.encode("utf-8")).hexdigest()
+        r.ok("SHA-256 del content = aviso autorizado", sha[:16]) if sha == sha_ref else r.fallo(
+            "SHA-256 del content = aviso autorizado", f"servido={sha[:16]} esperado={sha_ref[:16]}", n.CONTENT_MISMATCH
+        )
+    else:
+        r.fallo("SHA-256 del content = aviso autorizado", "content ausente o no es texto", n.CONTENT_MISMATCH)
+    esperado = os.environ.get("NEXUM_E015_EFFECTIVE_AT_ESPERADO", "").strip()
+    try:
+        servido = datetime.fromisoformat(str(efectivo).replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        r.fallo("effectiveAt RFC3339", "formato inválido", n.CONTENT_MISMATCH)
+        return
+    r.ok("effectiveAt RFC3339", servido.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if not esperado:
+        r.bloqueo("effectiveAt = fecha autorizada", "defina NEXUM_E015_EFFECTIVE_AT_ESPERADO con la fecha del bundle", n.BLOCKED_EXTERNAL)
+        return
+    try:
+        esperada = datetime.fromisoformat(esperado.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        r.fallo("effectiveAt = fecha autorizada", "NEXUM_E015_EFFECTIVE_AT_ESPERADO inválida", n.CONTENT_MISMATCH)
+        return
+    r.ok("effectiveAt = fecha autorizada") if servido == esperada else r.fallo(
+        "effectiveAt = fecha autorizada", f"servida={servido.isoformat()} esperada={esperada.isoformat()}", n.CONTENT_MISMATCH
     )
 
 
