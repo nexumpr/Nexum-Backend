@@ -184,5 +184,64 @@ class Inventario(unittest.TestCase):
         self.assertNotIn("rmtree(", texto)
 
 
+class PlanesZip(unittest.TestCase):
+    """Un .tfplan es un ZIP: la busqueda es en memoria sobre sus entradas; la ausencia no prueba limpieza."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="nexum-zip-"))
+
+    def plan(self, nombre: str, entradas: dict[str, str], comprimir: bool = True) -> Path:
+        import zipfile
+
+        ruta = self.tmp / nombre
+        modo = zipfile.ZIP_DEFLATED if comprimir else zipfile.ZIP_STORED
+        with zipfile.ZipFile(ruta, "w", modo) as z:
+            for k, v in entradas.items():
+                z.writestr(k, v)
+        return ruta
+
+    def test_credencial_antigua_dentro_del_zip_comprimido_se_detecta(self) -> None:
+        p = self.plan("a.tfplan", {"tfplan": "x" * 500 + ANTIGUA + "y" * 500, "tfconfig/m.json": "{}"})
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "CONTIENE_ANTIGUA")
+
+    def test_credencial_vigente_dentro_del_zip(self) -> None:
+        p = self.plan("v.tfplan", {"tfplan": f"..{VIGENTE}.."})
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "CONTIENE_VIGENTE")
+
+    def test_ambas(self) -> None:
+        p = self.plan("b.tfplan", {"tfplan": ANTIGUA, "tfstate": VIGENTE})
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), sanear.ESTADOS_AMBOS)
+
+    def test_sin_coincidencia_no_se_declara_limpio(self) -> None:
+        p = self.plan("n.tfplan", {"tfplan": "nada relevante"})
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "SIN_COINCIDENCIA_EN_PLAN")
+        self.assertNotEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "LIMPIO")
+
+    def test_no_zip_conserva_requiere_terraform_show(self) -> None:
+        p = escribir(self.tmp / "t.tfplan", f"texto plano {ANTIGUA}")
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "REQUIERE_TERRAFORM_SHOW")
+
+    def test_zip_corrupto_no_es_limpio(self) -> None:
+        p = self.tmp / "c.tfplan"
+        p.write_bytes(b"PK\x03\x04" + b"\x00" * 40)
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "REQUIERE_TERRAFORM_SHOW")
+
+    def test_protegidos_siguen_protegidos_aunque_contengan_la_credencial(self) -> None:
+        p = escribir(self.tmp / "v4.secrets.json", f'{{"REDIS_PASSWORD": "{VIGENTE}"}}')
+        self.assertEqual(sanear.clasificar(p, ANTIGUA, VIGENTE), "PROTEGIDO")
+
+    def test_la_salida_nunca_incluye_los_valores(self) -> None:
+        import io, json as _json
+
+        p = self.plan("s.tfplan", {"tfplan": ANTIGUA + VIGENTE})
+        inv = sanear.inventariar(candidatos=[str(p)], release=str(escribir(self.tmp / "r.tfvars", f'redis_passwords_aplicacion = ["{VIGENTE}"]\n')),
+                                 bundle=str(escribir(self.tmp / "b.json", f'{{"REDIS_PASSWORD": "{VIGENTE}"}}')),
+                                 historico=str(escribir(self.tmp / "h.tfvars", f'redis_password_aplicacion = "{ANTIGUA}"\n')))
+        salida = _json.dumps(inv)
+        self.assertNotIn(ANTIGUA, salida)
+        self.assertNotIn(VIGENTE, salida)
+        self.assertEqual(inv["archivos"][0]["estado"], sanear.ESTADOS_AMBOS)
+
+
 if __name__ == "__main__":
     unittest.main()
