@@ -1,4 +1,17 @@
-# Drill de restore — preparación (Q20)
+# Drill de restore — SUSTITUIDO POR el procedimiento único H09 (Q20/Q34)
+
+| Campo | Valor |
+|---|---|
+| Documento | `sdd/_control/H08/RESTORE_DRILL_H09F.md` |
+| Estado | **SUSTITUIDO POR** `sdd/_control/H09/DRILL_RESTORE_PITR.md` (procedimiento único vigente) |
+| Vigente | tabla destino generada `NEXUM_CORE_RESTORE_h09_<yyyyMMddHHmmss>`; Gate `APRUEBO_DRILL_RESTORE_PITR_H09_20261201`; limpieza con Gate `APRUEBO_LIMPIEZA_RESTORE_PITR_H09_20261201`; ventana 2026-12-01 02:00–04:00 UTC |
+
+> Este archivo se conserva solo como historial. **No usar sus comandos.** Discrepancias que el documento único
+> resuelve: destino fijo distinto, punto `now − 10 min` en lugar de leer `describe-continuous-backups`, `$punto` sin
+> comprobación de rango, RPO definido como "último ítem escrito", ausencia de Gate de limpieza y de preflight de
+> cifrado/destino, y espera con `wait table-exists` sin separar RTO observado del objetivo RTO.
+
+## Historial (contenido original, no vigente)
 
 | Campo | Valor |
 |---|---|
