@@ -4,8 +4,8 @@
 |---|---|
 | Estado | **PROPUESTA_PREPARADA_NO_APROBADA** |
 | Archivo | `internal/application/privacy/aviso_2026_11_v3.txt` |
-| Tamaño | **15 251 bytes** |
-| SHA-256 | **`1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538`** |
+| Tamaño | **15 478 bytes** |
+| SHA-256 | **`3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9`** |
 | Versión propuesta | `2026-11-v3` |
 | `effectiveAt` propuesto | `2026-12-02T00:00:00Z` (no publicado) |
 | Versión activa | `2026-11-v2`; `VersionAviso` **no se tocó** |
@@ -25,7 +25,7 @@
 | e | Datos del responsable y domicilio correctos y autorizados para publicación | El texto de la sección 1 **no se modificó**. No se puede verificar por el agente la exactitud o autorización de datos personales; se deja **PENDIENTE_CONFIRMACION_HUMANA**. No se añadió ningún correo nuevo ni datos del SNS. | **PENDIENTE** |
 | f | Contrato Android y consentimientos históricos conservados | No se modificó OpenAPI, `notice.go`, `notice_test.go` (salvo la prueba de no activación), `aviso_2026_11_v2.txt`, E016/E017 ni el historial de consentimientos. `VersionAviso` sigue `2026-11-v2`. El aviso v3 es un archivo de propuesta embebido solo en pruebas. | **CUMPLIDA** |
 | g | Pruebas de contenido, versionado y compatibilidad | `go test ./internal/application/privacy -count=1 -v` → **PASS** (11 pruebas). `aviso_v3_test.go` cubre hash, tamaño, versión, 17 secciones, FCM factual, PITR 35 d, CloudWatch 7 d, E014/PURGED/90 d, consentimiento sin “datos financieros”, `effectiveAt` propuesto y no activación. `notice_test.go` añade la comprobación de que la v2 sigue vigente y con su hash. No se tocó H06/OpenAPI, por lo que no hay paridad contractual que recalcular. | **CUMPLIDA** |
-| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538`**, 15 251 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
+| h | Nuevo SHA-256 calculado y no presentado como aprobado | SHA-256 **`3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9`**, 15 478 bytes. `notice.go` no se activó; `VersionAviso` sigue `2026-11-v2`. El texto se presenta como propuesta, no como aprobado. | **CUMPLIDA** |
 
 ## 2. FCM: mecanismo y red verificados, entrega E2E pendiente
 
@@ -69,3 +69,26 @@ sustantivos de esta preparación son:
 5. Publicar la nueva versión y verificar `GET /api/v1/privacy/notices/current` con el `effectiveAt` del bundle.
 
 Sin esos pasos, el aviso v3 **no se publica, no se activa y no se declara aprobado**.
+
+## 5. Verificación del mecanismo de aceptación (E016/E017) — 2026-11-30
+
+Alcance: solo código y especificaciones pertinentes (`register.go`, `registration_store.go`, `consents.go`,
+`consents_write.go`, specs E016/E017). No es dictamen jurídico.
+
+- **Existe y es suficiente técnicamente para acreditar un acto expreso y versionado:** el alta exige
+  `privacy.accepted=true` (casilla obligatoria, `must_be_true`) y `privacy.noticeVersion`; el servidor escribe de
+  forma atómica `CONSENT#<versión>` con `acceptedAt` UTC del servidor y `privacyNoticeVersion` en el perfil.
+  E017 permite registrar/revocar decisiones posteriores (`privacyNotice`, `notifications`, `analytics`), E016 lista
+  el historial y E020 lo exporta.
+- **Brecha 1 (demostrada):** el servidor no comprueba que `noticeVersion` sea una versión publicada ni liga la
+  aceptación al contenido (sin hash): solo valida no vacío, longitud y caracteres de control. "Informado" depende de
+  que la aplicación envíe la versión servida por E015.
+- **Brecha 2 (diseño):** el enum `purpose` es cerrado (`privacyNotice`, `notifications`, `analytics`); no hay
+  propósito "datos financieros". La aceptación del aviso es un acto único que cubre lo descrito en §3.2. Añadir un
+  propósito cambia el contrato (no autorizado).
+- **Brecha 3:** `requiresAcceptance` es informativo; el servidor no obliga a reaceptar cuando cambia la versión.
+- **Redacción:** §6 ajustada para reflejar exactamente lo anterior (SHA-256 vigente de este documento arriba).
+- **Corrección mínima compatible, NO implementada (requiere decisión):** validar `noticeVersion` contra el conjunto
+  publicado {`2026-11-v2`, `2026-11-v3`} en el alta y en E017 (422 si desconocida), sin cambio de DTO ni de rutas;
+  efecto: un cliente que envíe otra cadena recibiría 422; durante el despliegue gradual las instancias antiguas no
+  validan.

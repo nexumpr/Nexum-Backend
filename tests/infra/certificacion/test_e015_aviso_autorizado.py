@@ -46,7 +46,7 @@ class AvisoAutorizado(unittest.TestCase):
         version, contenido = _referencia()
         self.assertEqual("2026-11-v3", version)
         self.assertEqual(
-            "1d246b1c3855c4f34b5ec430b93474b039f7cbec2c64264db61fc6de57d11538",
+            "3209c83f04d605f3e2c1364bae781cc165da3d5bc4bdf1af136ee10ab6ca22e9",
             hashlib.sha256(contenido.encode("utf-8")).hexdigest(),
         )
 
