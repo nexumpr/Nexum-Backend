@@ -55,6 +55,10 @@ o error de permisos. En cualquiera, **no borrar**.
 
 ## 2. Drill de restore (Q20 + Q34)
 
+> **SUSTITUIDO POR** `sdd/_control/H09/DRILL_RESTORE_PITR.md` (procedimiento único: destino generado con sello UTC,
+> instante desde `describe-continuous-backups`, Gate de restore y Gate de limpieza separados). El bloque siguiente se
+> conserva como historial y no debe ejecutarse.
+
 Preflight ya verificado por el agente: PITR `ENABLED` (35 días), ventana
 `2026-11-10T20:18:36-06:00` → `2026-11-30T12:26:55-06:00`, destino inexistente, salud 200/200.
 **No hay evidencia previa de un restore AWS**: `RESTORE_AWS_NOT_RUN` en I-130. La brecha que
