@@ -3,8 +3,8 @@
 | Campo | Valor |
 |---|---|
 | Documento | `sdd/_control/H09/CD_E3_OIDC_PRUEBA.md` |
-| Estado | **IMPLEMENTADO y probado localmente; NO desplegado, NO ejecutado en GitHub ni AWS** |
-| Qué acredita | Nada de CD completo. Solo que el código y los contratos locales son coherentes (`NOT_RUN` para toda corrida real) |
+| Estado | **AUTENTICACION_ACREDITADA_NO_ES_CD_COMPLETO** (2026-12-02): rol creado por Terraform y corridas `claims` y `completo` en GitHub con éxito (§7). Antes de esa fecha: implementado y probado localmente |
+| Qué acredita | Que el workflow `cd-oidc-prueba.yml` en `main` se autentica por OIDC en AWS con credenciales temporales y lee el ASG (solo lectura). **No acredita CD completo** (sin despliegue, publicación, Instance Refresh ni rollback); Q31 sigue PARTIAL |
 | `CD_HABILITADO` | `false` (sin cambios). La prueba usa su propia variable `OIDC_PRUEBA_HABILITADA` |
 | Aprobación humana | **Unipersonal** (`nexumpr`, ID 349666511). No es separación de cuatro ojos |
 
@@ -78,6 +78,26 @@ Entradas por separado (mismo contenido, para `--permitir`):
 - La política usa `Resource "*"` por limitación de la acción; se acota por región, y el trust solo admite el subject del environment de prueba.
 - **No acredita CD completo**: no hay despliegue, publicación, Instance Refresh ni rollback. El CD sigue deshabilitado y el procedimiento asistido sigue vigente.
 - `NOT_RUN`: terraform plan/apply, creación del rol, corridas del workflow en GitHub, `gh attestation` real, comportamiento de `workflow_ref`/`job_workflow_ref` en un token real.
+
+## 7. Ejecución real y cierre (2026-12-02)
+
+Esta sección supera las líneas `NOT_RUN` de §6 en lo que indica. Hechos acreditados por ejecución real (sanitizados; sin JWT ni credenciales):
+
+| Elemento | Resultado |
+|---|---|
+| Terraform | Plan `h09-oidc-ro-20261202111458.tfplan`, SHA-256 `A255BBC0A9AE7A4A82E404D7F92C7963FD8D30D5B9293DF87062238AD7AD6BAF`: exactamente 2 creaciones (`module.iam.aws_iam_role.oidc_prueba_ro[0]`, `module.iam.aws_iam_role_policy.oidc_prueba_ro[0]`), 138 recursos sin cambios; guardia `PLAN_ACEPTADO`; apply completo con código 0; post-apply `No changes` |
+| Corrida `claims` | https://github.com/nexumpr/Nexum-Backend/actions/runs/46917553813 |
+| Corrida `completo` | https://github.com/nexumpr/Nexum-Backend/actions/runs/46933194858 (workflow `cd-oidc-prueba.yml`, rama `main`, SHA `a9d75c1dbfbdd8d6bb55de1338521501ad2f865c`, conclusión `success`, código de salida 0) |
+| Claims reales | `iss` `https://token.actions.githubusercontent.com`; `aud` `sts.amazonaws.com`; `sub` `repo:nexumpr@349666511/Nexum-Backend@1447636433:environment:aws-oidc-prueba`; `environment` `aws-oidc-prueba`; `ref` `refs/heads/main`; `event_name` `workflow_dispatch`; `workflow_ref` y `job_workflow_ref` = `nexumpr/Nexum-Backend/.github/workflows/cd-oidc-prueba.yml@refs/heads/main` (coinciden: se resuelve la duda de §2) |
+| Rol asumido | `nexum-h08i-github-oidc-prueba-ro` (cuenta `713797602090`) con credenciales temporales; sin credenciales permanentes |
+| Lectura real | ASG `nexum-h08i-asg-backend`: mínimo 2, máximo 2, deseada 2, 2 instancias |
+| Restauración | `OIDC_PRUEBA_HABILITADA=false` verificado por GET; `CD_HABILITADO=false` |
+
+Estado: **implementado, probado, fusionado (`main` a9d75c1) y aplicado en AWS el rol de solo lectura; acreditada la autenticación OIDC de prueba**. No es CD productivo: no hay despliegue vía CD y Q31 sigue **PARTIAL**. La firma del token la validó AWS STS en la corrida `completo` (límite de §6 resuelto para ese modo).
+
+**Configuración Terraform vigente.** La release vigente es `release-oidc-ro-20261202111458.tfvars` (custodia `H09-REDIS-ROT-20261130`, base `fase-base-faseD.tfvars`). **No usar `release-faseD-v0240.tfvars` como configuración completa:** no contiene las variables que preservan el rol OIDC y un plan propondría destruirlo. Todo cambio futuro debe preservar `iam_enable_oidc_prueba_ro_role=true` e `iam_oidc_prueba_provider_arn`, y se revisa con la guardia de plan antes de cualquier apply (con su Gate).
+
+Pendiente para un CD completo (no concedido, fuera de este documento): política IAM productiva del CD (`POLITICA_IAM_CD_PRODUCTIVO_PROPUESTA.json`), S3 de mínimo privilegio (`CD_E3_S3_MINIMO_PRIVILEGIO.md`), Gates de despliegue y rollback.
 
 ## Excepcion del escaner IaC (PR #216)
 

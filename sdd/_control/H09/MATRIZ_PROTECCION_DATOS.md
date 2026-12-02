@@ -85,7 +85,7 @@ La nota la decide el evaluador; este documento solo evita afirmar más de lo obs
 | Entrega FCM E2E | `NOT_VERIFIED` | Worker y salida NAT verificados; sin streams de CloudWatch ni prueba de envío real. |
 | Ingesta CloudWatch | `NO_INGESTA` | `describe-log-streams` devuelve `[]`; la retención de 7 días está configurada, pero no hay evidencia de logs. |
 | Notificaciones SNS | `NOT_VERIFIED` | `aws sns list-topics` devuelve 0 topics; no hay entrega de alarmas. |
-| OIDC / CD automático | `NOT_VERIFIED` | SCP bloquea `iam:CreateOpenIDConnectProvider`; el CD sigue siendo asistido. |
+| OIDC / CD automático | `NOT_VERIFIED` (CD) / autenticación OIDC de prueba acreditada | SCP bloquea `iam:CreateOpenIDConnectProvider`; el CD sigue siendo asistido (`CD_HABILITADO=false`). 2026-12-02: el rol de solo lectura `nexum-h08i-github-oidc-prueba-ro` se asumió por OIDC con credenciales temporales (corridas 46917553813 y 46933194858, `main`, `a9d75c1`): no es CD completo; ver `CD_E3_OIDC_PRUEBA.md` §7. |
 | Aceptación Android | `NOT_VERIFIED` | Fuera del alcance del Backend; no se declara aceptación móvil. |
 
 ## 5. Evidencia reproducible
