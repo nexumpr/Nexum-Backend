@@ -13,15 +13,15 @@
 
 ## Puntuación proyectada
 
-Desglose conservador (actualizado tras la prueba XFF): **24 PASS · 9 PARTIAL · 1 FAIL** (34 preguntas). Q17 pasa a PASS por evidencia ejecutada el 2026-12-01 (+1.00). La versión anterior de este documento declaraba 21/11/1 por un error de conteo en la fila de totales (el correcto, antes de la prueba XFF, era 23/10/1; los puntos por dimensión eran correctos).
+Desglose conservador (actualizado tras el drill Q34 del 2026-12-02): **25 PASS · 8 PARTIAL · 1 FAIL** (34 preguntas). Q34 pasa a PASS por evidencia ejecutada (`EVIDENCIA_DRILL_AISLAMIENTO_Q34.md`, +1.67) y Q17 ya lo era desde el 2026-12-01 (+1.00).
 
 | Escenario | Total | Criterio |
 |---|---:|---|
-| **A. Conservadora (la que se sostiene hoy)** | **82.90 / 100** | PASS solo con evidencia completa y sin dudas de alcance; PARTIAL: Q3, Q6, Q19, Q20, Q21, Q24, Q28, Q31, Q34; FAIL: Q23 |
-| A con el sesgo de la rúbrica original (−1.25) | 81.65 | la auditoría original puntuaba 1.25 por debajo del modelo |
-| **B. Criterios originales cumplidos hoy** (A + Q3 +1.67, Q6 +1.67, Q19 +1.25, Q20 +1.25, Q28 +1.67) | **90.41** | cada pregunta contra la corrección literal de `AUDITORIA_DEVSECOPS_34_FINAL.md`/`RUTA_90_H09F.md`: Q3 mutación real con umbral en CI (5 mutantes, solo `money.go`); Q6 planes retirados + inventario/calendario (calendario propuesto, sin rotar; quedan retenidos `state-eb77efa.json` y los 2 planes de v0.24.0); Q19 aceptación formal ratificada (sin CMK); Q20 restore real + RTO/RPO medidos y ratificados (integridad parcial); Q28 certificación con E014 y E060 por verificación externa |
+| **A. Conservadora (la que se sostiene hoy)** | **84.57 / 100** | PASS solo con evidencia completa y sin dudas de alcance; PARTIAL: Q3, Q6, Q19, Q20, Q21, Q24, Q28, Q31; FAIL: Q23 |
+| A con el sesgo de la rúbrica original (−1.25) | 83.32 | la auditoría original puntuaba 1.25 por debajo del modelo |
+| **B. Criterios originales cumplidos hoy** (A + Q3 +1.67, Q6 +1.67, Q19 +1.25, Q20 +1.25, Q28 +1.67) | **92.08** | cada pregunta contra la corrección literal de `AUDITORIA_DEVSECOPS_34_FINAL.md`/`RUTA_90_H09F.md`: Q3 mutación real con umbral en CI (5 mutantes, solo `money.go`); Q6 planes retirados + inventario/calendario (calendario propuesto, sin rotar; retenidos `state-eb77efa.json` y los 2 planes de v0.24.0); Q19 aceptación formal ratificada (sin CMK); Q20 restore real + RTO/RPO medidos y ratificados (integridad parcial); Q28 certificación con E014 y E060 por verificación externa |
 
-**El 90.41 depende íntegramente de que el auditor acepte los cinco criterios literales de B**; la puntuación sostenible sin esa aceptación es la A (82.90, brecha de 7.10 a 90). Q21 (sin política formal de backups/PITR; aviso v3 sin revisión legal profesional), Q24 (el PASS exige Block; no se activa), Q23 (dominio + ACM), Q31 (OIDC bloqueado por SCP) y Q34 (falta un drill AWS de aislamiento de instancia) **no se cierran** y no se cuentan. No se modificó metodología, ponderaciones ni criterios.
+**El 92.08 depende íntegramente de que el auditor acepte los cinco criterios literales de B**; la puntuación sostenible sin esa aceptación es la A (84.57, brecha de 5.43 a 90). Q21 (sin política formal de backups/PITR; aviso v3 sin revisión legal profesional), Q24 (el PASS exige Block; no se activa), Q23 (dominio + ACM) y Q31 (OIDC bloqueado por SCP) **no se cierran** y no se cuentan. No se modificó metodología, ponderaciones ni criterios.
 
 ## Cálculo por dimensión (conservador)
 
@@ -36,8 +36,8 @@ Desglose conservador (actualizado tras la prueba XFF): **24 PASS · 9 PARTIAL ·
 | D7 Red/TLS | Q23–Q25 | 1 (Q25) | 1 (Q24) | 1 (Q23) | 5.00 |
 | D8 Pruebas | Q26–Q28 | 2 | 1 (Q28) | 0 | 8.33 |
 | D9 CI/CD | Q29–Q31 | 2 | 1 (Q31) | 0 | 8.33 |
-| D10 Observabilidad | Q32–Q34 | 2 | 1 (Q34) | 0 | 8.33 |
-| **Total** | 34 | **24** | **9** | **1** | **82.90** |
+| D10 Observabilidad | Q32–Q34 | 3 | 0 | 0 | 10.00 |
+| **Total** | 34 | **25** | **8** | **1** | **84.57** |
 
 ## Matriz de controles
 
@@ -78,14 +78,14 @@ Leyenda de ubicaciones: `AUD` = `sdd/_control/H08/AUDITORIA_DEVSECOPS_34_FINAL.m
 | Q31 | CD automatizado con OIDC | PARTIAL | `cd-backend.yml` solo `workflow_dispatch`; despliegue asistido real y gradual de v0.24.0 con Gates (refresh `e8e9071c…`) | `sdd/_control/H09/CD_ASISTIDO_RELEASE_H09.md` | 1.67 | OIDC denegado por SCP; sin CD automático | — |
 | Q32 | Alarmas con entrega verificada | PASS | 16 alarmas, SNS+KMS, recepción confirmada | AUD | 3.33 | — | — |
 | Q33 | Logs/métricas sin PII | PASS | logs estructurados, heartbeats de workers (`scheduler`, `purge`, `fcm_outbox`, `readall`) y trazas en las dos EC2; WAF logs activos | `sdd/_control/H08/CIERRE_H09F.md`, CIERRE §Q24 | 3.33 | Retención de logs de 7 d | — |
-| Q34 | Runbooks, rollback y drills | PARTIAL | Despliegue gradual v0.24.0 con rollback preparado (LT29, bundle v4); restore PITR real con Gate; RTO/RPO **ratificados** | `CD_ASISTIDO_RELEASE_H09.md`, `DRILL_RESTORE_PITR.md`, CIERRE | 1.67 | Falta el drill AWS de aislamiento de instancia que exige el criterio; rollback a v0.23.0 con riesgo de colisión de hash declarado | Drill AWS de aislamiento (opcional, con Gate) |
+| Q34 | Runbooks, rollback y drills | PASS | Drill AWS de aislamiento de instancia (2026-12-02, con Gate): una instancia fuera del target group 151 s; 207 sondeos del cliente de toda la ejecución (línea base, aislamiento y recuperación) todos 200; en el backend, 253 solicitudes en la ventana, todas 200 y 0 con ≥ 500, y durante el aislamiento 183 de 186 las atendió la instancia restante (las 3 restantes, en los primeros 5 s de drenado); drenado 33 s, recuperación a `healthy` en 5 s; restore PITR real con Gate; RTO/RPO **ratificados**; despliegue gradual v0.24.0 con rollback preparado (LT29, bundle v4) | `EVIDENCIA_DRILL_AISLAMIENTO_Q34.md`, `CD_ASISTIDO_RELEASE_H09.md`, `DRILL_RESTORE_PITR.md` | 3.33 | Tráfico bajo; sondeos y latencia del cliente no separables por fase; la parada y re-registro automáticos del script no son una garantía (umbral de 2 fallos acumulados, sin cobertura ante terminación abrupta) y no se ejercitaron; no simula fallo de AZ ni terminación; rollback a v0.23.0 con riesgo de colisión de hash declarado | — |
 
 ## Documentos que debe revisar OpenCode (rutas exactas)
 
 1. `sdd/_control/H09/MATRIZ_AUDITORIA_FINAL_H09.md` (este documento)
 2. `sdd/_control/H09/CIERRE_CONTROLES_H09.md` (Q3, Q6, Q17, Q19, Q20/Q34, Q21, Q24), `sdd/_control/H09/INVENTARIO_SECRETOS_H09.md` y `sdd/_control/H09/ACEPTACION_RIESGO_Q19_H09.md`
 3. `sdd/_control/H09/EVIDENCIA_CERT_75_V0240.md` y `sdd/_control/H09/CERT_75_V0240_RESULTADOS.json`
-4. `sdd/_control/H09/CD_ASISTIDO_RELEASE_H09.md`, `DRILL_RESTORE_PITR.md`, `E015_V3_PREPARACION.md`, `FINOPS_PROYECCION_H09.md`
+4. `sdd/_control/H09/EVIDENCIA_DRILL_AISLAMIENTO_Q34.md`, `sdd/_control/H09/CD_ASISTIDO_RELEASE_H09.md`, `DRILL_RESTORE_PITR.md`, `E015_V3_PREPARACION.md`, `FINOPS_PROYECCION_H09.md`
 5. `sdd/_control/H08/AUDITORIA_DEVSECOPS_34_FINAL.md`, `RUTA_90_H09F.md`, `CIERRE_H09F.md`
 6. `memoria.md` (buscar `CHECKPOINT H09 — 2026-12-01`)
 7. `herramientas/certificacion/escenarios.py`, `herramientas/mutacion_go.py`, `herramientas/evaluar_mutacion.py`, `herramientas/nexum_apply.ps1`, `herramientas/verificar_plan_h09.py`
