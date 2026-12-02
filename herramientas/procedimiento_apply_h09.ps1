@@ -50,6 +50,20 @@
     ejecutar nada. Debe coincidir con las creaciones autorizadas en `-Permitir`
     (p. ej. 2 para WAF logging); no ampliar sin Gate.
 
+.PARAMETER IdBloqueo
+    Opcional. `run_id` del bloqueo de promocion cuando el apply forma parte de una promocion ASISTIDA que ya lo
+    adquirio (origen `asistido`). Solo se consulta en modo `aplicar`.
+
+.PARAMETER RecuperacionAutorizada
+    Decision del propietario: el apply NO consulta el bloqueo (recuperacion). Exige `-Motivo` (15+ caracteres)
+    y deja evidencia local. Nunca libera ni modifica el bloqueo. No aplica al modo `plan` (nunca se bloquea).
+
+.PARAMETER Motivo
+    Motivo de la recuperacion autorizada.
+
+.PARAMETER PerfilAws
+    Perfil AWS para consultar el bloqueo (SSM). Por defecto, el del entorno.
+
 .EXAMPLE
     pwsh -File herramientas/procedimiento_apply_h09.ps1 -Modo plan `
         -Base C:\custodia\fase-base.tfvars -Release C:\custodia\release-v0221c.tfvars `
@@ -73,7 +87,11 @@ param(
     [string[]]$PermitirWaf = @(),
     [string]$ShaAutorizado,
     [string]$Region = 'us-east-2',
-    [ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0'
+    [ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0',
+    [string]$IdBloqueo = '',
+    [switch]$RecuperacionAutorizada,
+    [string]$Motivo = '',
+    [string]$PerfilAws = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,6 +102,7 @@ $log = Join-Path $Custodia "$Nombre-plan.log"
 $envAbs = (Resolve-Path $EnvDir).Path
 
 function Fallo($msg) { Write-Host "ABORTADO: $msg"; exit 1 }
+. (Join-Path $PSScriptRoot 'guardia_bloqueo.ps1')
 
 foreach ($p in @($guardia, $Base, $Release)) { if (-not (Test-Path $p)) { Fallo "no existe $p" } }
 if (-not (Test-Path $Custodia)) { Fallo "no existe la custodia $Custodia" }
@@ -109,6 +128,9 @@ if ($Modo -eq 'plan') {
             Tee-Object -FilePath $log | Select-Object -Last 10
         if ($LASTEXITCODE -ne 0) { Fallo 'terraform plan fallo' }
     } finally { Pop-Location }
+    # Resumen sanitizado (solo conteos) por si este plan es la comprobacion de reconciliacion IaC.
+    $resumenPlan = Join-Path $Custodia "$Nombre-resumen-plan.json"
+    if (Escribir-ResumenPlan -LogPath $log -Destino $resumenPlan) { Write-Host "RESUMEN_PLAN=$resumenPlan" }
 
     # 3. SHA-256
     Write-Host '[3] SHA-256'
@@ -143,6 +165,12 @@ if ($shaActual -ne $ShaAutorizado.ToUpper()) {
 & py -3 @argsGuardiaBase --productivo --tfplan $plan --sha-autorizado $shaActual
 if ($LASTEXITCODE -ne 0) { Fallo 'el guardia dejo de aceptar el plan' }
 
+# Bloqueo de promociones: SOLO en este modo mutante (el plan, las lecturas y la recuperacion no lo consultan).
+Write-Host '[7b] Bloqueo de promociones'
+$rcBloqueo = Invoke-GuardiaBloqueo -Raiz $raiz -Region $Region -PerfilAws $PerfilAws -IdBloqueo $IdBloqueo `
+    -RecuperacionAutorizada:$RecuperacionAutorizada -Motivo $Motivo -EvidenciaDir (Join-Path $Custodia 'apply-evidencia')
+if ($rcBloqueo -ne 0) { Fallo "bloqueo de promociones (rc=$rcBloqueo): el apply no se ejecuta" }
+
 Write-Host '[8] terraform apply del archivo absoluto autorizado (sin -auto-approve)'
 Push-Location $envAbs
 try {
@@ -155,12 +183,16 @@ Write-Host '[9] Verificacion posterior'
 Push-Location $envAbs
 try {
     terraform plan -input=false -var-file $Base -var-file $Release -detailed-exitcode 2>&1 |
-        Select-Object -Last 5
+        Tee-Object -FilePath "$log.post" | Select-Object -Last 5
     $rcPlan = $LASTEXITCODE
 } finally { Pop-Location }
 
 switch ($rcPlan) {
-    0 { Write-Host 'POST_APPLY=RESTAURADO (sin cambios pendientes)' }
+    0 {
+        Write-Host 'POST_APPLY=RESTAURADO (sin cambios pendientes)'
+        $resumenPost = Join-Path $Custodia "$Nombre-resumen-post-apply.json"
+        if (Escribir-ResumenPlan -LogPath "$log.post" -Destino $resumenPost) { Write-Host "RESUMEN_PLAN=$resumenPost" }
+    }
     2 { Fallo 'POST_APPLY=CAMBIOS_PENDIENTES: la reconciliacion no esta limpia' }
     default { Fallo "POST_APPLY=ERROR (rc=$rcPlan)" }
 }

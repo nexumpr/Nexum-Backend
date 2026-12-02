@@ -10,6 +10,12 @@ name: CD Backend (manual, con autorizacion)
 # atestaciones SLSA verificadas, frase AUTORIZO_DESPLIEGUE_<sha>, artefactos binario-<sha> y sbom-spdx-<sha>
 # y un Launch Template con el release. Sin credenciales estaticas, sin IaC, sin Docker.
 #
+# Exclusion mutua: bloqueo atomico en SSM Parameter Store (`/nexum/h08i/promocion/bloqueo`) compartido con el
+# procedimiento asistido (herramientas/bloqueo_promocion.py). Sin variable booleana. El bloqueo guarda la fase, la
+# version previa real y el id del refresh propio, y al terminar bien queda en RECONCILIACION_PENDIENTE hasta que
+# el propietario verifique `No changes` de la IaC. El rollback solo corre si ESTA ejecucion muto el ASG. La
+# recuperacion ante la desaparicion abrupta del runner o una cancelacion es ASISTIDA (sdd/_control/H09/CD_E3_HARDENING.md).
+#
 # Dos SHA distintos: el CODIGO OPERATIVO (scripts y verificadores) sale SIEMPRE de `github.sha`, el commit
 # de main desde el que se despacha el workflow; el SHA del ARTEFACTO (`inputs.sha`) solo identifica el run de
 # CI y el release, y su contenido (la unidad systemd) se trata como DATO, nunca se ejecuta.
@@ -57,6 +63,11 @@ on:
         description: "Escribir SI para confirmar el despliegue manual"
         required: true
         type: string
+      s3_ya_publicado:
+        description: "true solo si el propietario ya publico y verifico los objetos S3 del release (flujo asistido); el CD no los publica"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -74,6 +85,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
     env:
       IN_RELEASE_ID: ${{ inputs.release_id }}
       IN_SHA: ${{ inputs.sha }}
@@ -219,10 +231,13 @@ jobs:
       IN_DIGEST_UNIDAD: ${{ inputs.sha256_unidad }}
       IN_LT_VERSION: ${{ inputs.lt_version }}
       IN_LT_PREVIA: ${{ inputs.lt_version_previa }}
+      IN_S3_YA_PUBLICADO: ${{ inputs.s3_ya_publicado }}
       CUENTA_AWS: "713797602090"
       ROL_ESPERADO: nexum-h08i-github-cd-deploy
-      PROMOCION_ASISTIDA_ACTIVA: ${{ vars.PROMOCION_ASISTIDA_ACTIVA }}
       AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      # Bloqueo compartido con el procedimiento asistido (SSM Parameter Store; sin variable booleana).
+      NEXUM_BLOQUEO_PARAMETRO: /nexum/h08i/promocion/bloqueo
+      NEXUM_BLOQUEO_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout del codigo operativo (commit de main desde el que se despacha)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -243,12 +258,12 @@ jobs:
           test -f release/nexum-backend.service
           test "$(sha256sum release/nexum-backend.service | cut -d' ' -f1)" = "$IN_DIGEST_UNIDAD"
 
-      - name: No hay promocion asistida declarada en curso
+      - name: Rol de despliegue esperado
         run: |
-          test "$PROMOCION_ASISTIDA_ACTIVA" != "true" || { echo "PROMOCION_ASISTIDA_EN_CURSO: el propietario declaro una promocion asistida activa"; exit 1; }
           test "$AWS_DEPLOY_ROLE_ARN" = "arn:aws:iam::$CUENTA_AWS:role/$ROL_ESPERADO" || { echo "ROL_DE_DESPLIEGUE_INESPERADO"; exit 1; }
 
       - name: Autenticacion OIDC sin credenciales estaticas
+        id: autenticacion
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -257,12 +272,27 @@ jobs:
           aws-region: us-east-2
 
       - name: Comprobar la identidad AWS efectiva (cuenta y rol exactos)
+        id: identidad
         run: |
           aws sts get-caller-identity --output json > identidad.json
           python3 herramientas/verificar_identidad_aws.py identidad.json \
             --cuenta "$CUENTA_AWS" --rol "$ROL_ESPERADO" --prefijo-sesion cd-backend-
 
-      - name: Verificar 2 nodos sanos antes de mutar y capturar estado previo
+      - name: Adquirir el bloqueo de promocion (atomico, compartido con el procedimiento asistido)
+        id: bloqueo
+        run: |
+          # Solo tras autenticacion e identidad correctas. Un fallo aqui (conflicto, reconciliacion pendiente,
+          # SSM inaccesible) NO toca el ASG ni lanza ningun refresh: nada ha sido mutado por esta ejecucion.
+          if ! python3 herramientas/bloqueo_promocion.py adquirir \
+              --propietario "$GITHUB_ACTOR" --origen cd \
+              --release-id "$IN_RELEASE_ID" --lt-objetivo "$IN_LT_VERSION" > adquirir.json; then
+            cat adquirir.json
+            echo "BLOQUEO_NO_ADQUIRIDO: otra promocion esta activa, hay reconciliacion IaC pendiente o SSM no es accesible"
+            exit 1
+          fi
+          cat adquirir.json
+
+      - name: Verificar 2 nodos sanos antes de mutar y capturar estado previo en el bloqueo
         run: |
           aws autoscaling describe-auto-scaling-groups \
             --auto-scaling-group-names "$ASG_NAME" > asg-antes.json
@@ -276,9 +306,16 @@ jobs:
             echo "LT_VERSION_PREVIA_NO_COINCIDE: input=$IN_LT_PREVIA real=$LT_ANTERIOR"
             exit 1
           fi
-          echo "LT_ANTERIOR=$LT_ANTERIOR" >> "$GITHUB_ENV"
+          # El release previo sale del UserData de la version REAL previa. v0.23.0 (colision de hash conocida)
+          # no es destino de recuperacion automatica: si fuera el previo, el CD no empieza a mutar.
+          aws ec2 describe-launch-template-versions \
+            --launch-template-name "$LT_NAME" --versions "$LT_ANTERIOR" > lt-previa.json
+          RELEASE_PREVIO=$(python3 herramientas/decidir_recuperacion.py extraer-release lt-previa.json)
+          echo "release_previo=$RELEASE_PREVIO"
+          python3 herramientas/bloqueo_promocion.py actualizar-fase --fase PREFLIGHT_OK \
+            --lt-previa "$LT_ANTERIOR" --release-previo "$RELEASE_PREVIO" --max-size-previo "$MAX_ANTERIOR"
 
-      - name: Exclusion mutua con la promocion asistida y capacidad multi-AZ
+      - name: Exclusion mutua con refreshes en curso y capacidad multi-AZ
         run: |
           ACTIVOS=$(aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG_NAME" \
             --query "length(InstanceRefreshes[?Status=='InProgress' || Status=='Pending' || Status=='Cancelling' || Status=='RollbackInProgress'])" --output text)
@@ -299,36 +336,43 @@ jobs:
             --bucket "$ARTIFACT_BUCKET" --release-id "$IN_RELEASE_ID" \
             --sha256 "$IN_DIGEST" --version "$IN_LT_VERSION"
 
-      - name: Publicar binario y unidad systemd en S3 de forma inmutable
+      - name: Publicar binario y unidad systemd en S3 de forma inmutable y clasificada
         run: |
           test -n "$ARTIFACT_BUCKET" || { echo "ARTIFACT_DELIVERY_BLOCKED: falta ARTIFACT_BUCKET"; exit 1; }
-          publicar() {
-            local clave="$1" archivo="$2" digest="$3"
-            local b64
-            b64=$(python3 -c "import base64,sys; print(base64.b64encode(bytes.fromhex(sys.argv[1])).decode())" "$digest")
-            local put=0
-            aws s3api put-object \
-              --bucket "$ARTIFACT_BUCKET" --key "$clave" \
-              --body "$archivo" \
-              --checksum-algorithm SHA256 --checksum-sha256 "$b64" \
-              --server-side-encryption AES256 \
-              --if-none-match "*" > put.json || put=$?
-            # El publicador es de SOLO ESCRITURA: la bucket policy le deniega s3:GetObject, y HeadObject exige
-            # esa accion. La verificacion se apoya en la respuesta de PutObject (ChecksumSHA256) y en la
-            # inmutabilidad de la clave (If-None-Match). Ante 412 se falla cerrado: sin una identidad
-            # verificadora aprobada no se puede demostrar que el contenido preexistente coincida.
-            if [ "$put" -ne 0 ]; then
-              echo "ARTIFACT_PUBLISH_CONFLICT: $clave ya existe (412) o la publicacion fallo (exit $put)."
-              echo "Sin identidad verificadora aprobada no se acredita idempotencia; abortando."
-              exit 1
-            fi
-            python3 herramientas/decidir_publicacion_s3.py --put-exit "$put" --sha256 "$digest"
-            python3 -c "import json,sys; r=json.load(open('put.json')); assert r.get('ChecksumSHA256')==sys.argv[1], 'checksum devuelto distinto'; print('checksum_s3_ok', sys.argv[2])" "$b64" "$clave"
-          }
           CLAVE="releases/$IN_RELEASE_ID/nexum-backend-linux-arm64"
           CLAVE_UNIDAD="releases/$IN_RELEASE_ID/nexum-backend.service"
-          publicar "$CLAVE" release/nexum-backend-linux-arm64 "$IN_DIGEST"
-          publicar "$CLAVE_UNIDAD" release/nexum-backend.service "$IN_DIGEST_UNIDAD"
+          python3 herramientas/bloqueo_promocion.py actualizar-fase --fase S3_PUBLICANDO \
+            --pendientes "$CLAVE,$CLAVE_UNIDAD"
+          if [ "$IN_S3_YA_PUBLICADO" = "true" ]; then
+            # Flujo asistido: el propietario publico y verifico los objetos con su identidad (publicar_s3_reanudable.py
+            # reanudar). El CD no puede listar ni leer (bucket policy): no verifica S3; la integridad la comprueban el
+            # digest del Launch Template y el arranque de las instancias. Queda constancia en el bloqueo.
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase S3_COMPLETA
+            python3 herramientas/bloqueo_promocion.py registrar-evento --evento S3_PREVERIFICADO_POR_PROPIETARIO
+            echo "S3_PREVERIFICADO_POR_PROPIETARIO: el CD omite la publicacion S3"
+            exit 0
+          fi
+          # El publicador es de SOLO ESCRITURA (la bucket policy deniega Get y List). La herramienta usa
+          # If-None-Match y clasifica: ausente->publicado, 412->existente, 403->identidad no autorizada.
+          # Tras 412 NO se puede acreditar el contenido preexistente: falla cerrado en S3_PARCIAL y la
+          # reanudacion la hace el propietario con la identidad de administracion. Nunca sobrescribe ni borra.
+          RC=0
+          python3 herramientas/publicar_s3_reanudable.py publicar --bucket "$ARTIFACT_BUCKET" \
+            --objeto "$CLAVE|release/nexum-backend-linux-arm64|$IN_DIGEST" \
+            --objeto "$CLAVE_UNIDAD|release/nexum-backend.service|$IN_DIGEST_UNIDAD" \
+            --salida s3-resultado.json || RC=$?
+          FASE=$(jq -r '.fase_bloqueo' s3-resultado.json)
+          PENDIENTES=$(jq -r '.pendientes | join(",")' s3-resultado.json)
+          if [ "$FASE" = "S3_PARCIAL" ]; then
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase S3_PARCIAL --pendientes "$PENDIENTES"
+          else
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase "$FASE"
+          fi
+          if [ "$RC" -ne 0 ]; then
+            echo "ARTIFACT_PUBLISH_CONFLICT: fase=$FASE pendientes=$PENDIENTES; sin rollback de ASG (no se ha mutado)"
+            echo "Reanudacion: la hace el propietario con publicar_s3_reanudable.py reanudar (ver CD_E3_HARDENING.md)"
+            exit 1
+          fi
 
       - name: Comprobar 2 nodos sanos antes de mutar
         run: |
@@ -345,12 +389,14 @@ jobs:
             --query 'AutoScalingGroups[0].MaxSize' --output text)
           echo "max_size_actual=$MAX"
           test "$MAX" -eq 2
-          touch .mutado
+          # Intencion primero: la fase queda registrada ANTES de mutar; si falla el registro no se muta.
+          python3 herramientas/bloqueo_promocion.py actualizar-fase --fase ASG_MAX3
           aws autoscaling update-auto-scaling-group \
             --auto-scaling-group-name "$ASG_NAME" --max-size 3
 
       - name: Aplicar el Launch Template del release
         run: |
+          python3 herramientas/bloqueo_promocion.py actualizar-fase --fase ASG_LT_APLICADA
           aws autoscaling update-auto-scaling-group \
             --auto-scaling-group-name "$ASG_NAME" \
             --launch-template LaunchTemplateName="$LT_NAME",Version="$IN_LT_VERSION"
@@ -358,22 +404,33 @@ jobs:
       - name: Iniciar instance refresh (100% healthy, max 150%, checkpoints 50/100 con 120 s)
         run: |
           # ScaleInProtectedInstances=Refresh: las instancias estan protegidas contra scale-in y sin esta
-          # preferencia el refresh se queda en 0 %. Checkpoints al 50 % y 100 % con 120 s de espera:
-          # la vigilancia del siguiente paso detiene la promocion si hay fallos de disponibilidad.
+          # preferencia el refresh se queda en 0 %. Checkpoints al 50 % y 100 % con 120 s de espera.
           aws autoscaling start-instance-refresh \
             --auto-scaling-group-name "$ASG_NAME" \
             --strategy Rolling \
-            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120,"ScaleInProtectedInstances":"Refresh","SkipMatching":true,"CheckpointPercentages":[50,100],"CheckpointDelay":120}'
+            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120,"ScaleInProtectedInstances":"Refresh","SkipMatching":true,"CheckpointPercentages":[50,100],"CheckpointDelay":120}' > inicio-refresh.json
+          # El id EXACTO de este refresh se captura de la respuesta y se registra en el bloqueo: es lo unico
+          # que autoriza a cancelarlo despues. Nunca se confia en la ultima entrada de la lista.
+          REFRESH_ID=$(jq -r '.InstanceRefreshId // empty' inicio-refresh.json)
+          test -n "$REFRESH_ID" || { echo "REFRESH_ID_AUSENTE_EN_LA_RESPUESTA"; exit 1; }
+          echo "REFRESH_ID=$REFRESH_ID" >> "$GITHUB_ENV"
+          for INTENTO in 1 2 3; do
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase REFRESH_INICIADO --refresh-id "$REFRESH_ID" && exit 0
+            sleep 5
+          done
+          echo "REFRESH_ID_NO_REGISTRADO: el refresh $REFRESH_ID esta en curso pero no quedo en el bloqueo"
+          exit 1
 
-      - name: Esperar el instance refresh con vigilancia de disponibilidad
+      - name: Esperar el instance refresh propio con vigilancia de disponibilidad
         run: |
-          # Mecanismo de parada: 2 sondeos consecutivos con algun fallo (3 rutas HTTPS) o un estado
-          # terminal no exitoso detienen la promocion y activan el rollback. Tope: 60 iteraciones de 30 s.
+          # Mecanismo de parada: 2 sondeos consecutivos con algun fallo (3 rutas HTTPS) o un estado terminal
+          # no exitoso del refresh PROPIO (Failed, Cancelled, RollbackInProgress, RollbackFailed) detienen la
+          # promocion y activan la recuperacion. Tope: 60 iteraciones de 30 s.
           FALLOS_SEGUIDOS=0
           for _ in $(seq 1 60); do
-            ESTADO=$(aws autoscaling describe-instance-refreshes \
-              --auto-scaling-group-name "$ASG_NAME" \
-              --query 'InstanceRefreshes[0].Status' --output text)
+            aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG_NAME" \
+              --instance-refresh-ids "$REFRESH_ID" > refreshes-promocion.json
+            ESTADO=$(python3 herramientas/estado_refresh.py refreshes-promocion.json --id "$REFRESH_ID" --espera promocion) || ESTADO="ESTADO_DESCONOCIDO"
             if python3 herramientas/sondear_api.py --base-url "$API_BASE_URL" --intentos 1 --max-fallos 0 > sondeo.json; then
               FALLOS_SEGUIDOS=0
             else
@@ -385,8 +442,11 @@ jobs:
               exit 1
             fi
             case "$ESTADO" in
-              Successful) exit 0 ;;
-              Failed|Cancelled|RollbackInProgress|RollbackFailed) exit 1 ;;
+              PROMOCION_OK)
+                python3 herramientas/bloqueo_promocion.py actualizar-fase --fase REFRESH_COMPLETADO
+                exit 0 ;;
+              ESPERAR) ;;
+              *) echo "REFRESH_NO_EXITOSO estado=$ESTADO (terminales no exitosos del refresh propio: Failed, Cancelled, RollbackInProgress, RollbackFailed)"; exit 1 ;;
             esac
             sleep 30
           done
@@ -436,12 +496,28 @@ jobs:
         run: |
           python3 herramientas/sondear_api.py --base-url "$API_BASE_URL" --intentos 10 --intervalo 3 --max-fallos 0
 
+      - name: Registrar la promocion verificada y dejar el bloqueo en reconciliacion IaC pendiente
+        if: success()
+        run: |
+          # Reintentos acotados: un fallo administrativo del bloqueo tras una promocion verificada NO provoca
+          # rollback (la decision PROMOCION_VERIFICADA conserva el bloqueo para el propietario).
+          for INTENTO in 1 2 3; do
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase VERIFICADO && break
+            test "$INTENTO" -lt 3 || exit 1
+            sleep 5
+          done
+          for INTENTO in 1 2 3; do
+            python3 herramientas/bloqueo_promocion.py pasar-a-reconciliacion && exit 0
+            sleep 5
+          done
+          exit 1
+
       - name: Registrar evidencia de despliegue
         if: success()
         run: |
-          python3 - "$IN_RELEASE_ID" "$IN_SHA" "$IN_DIGEST" "$IN_LT_VERSION" "$IN_LT_PREVIA" "$GITHUB_ACTOR" "$GITHUB_SHA" "$IN_DIGEST_UNIDAD" <<'PY'
+          python3 - "$IN_RELEASE_ID" "$IN_SHA" "$IN_DIGEST" "$IN_LT_VERSION" "$IN_LT_PREVIA" "$GITHUB_ACTOR" "$GITHUB_SHA" "$IN_DIGEST_UNIDAD" "$NEXUM_BLOQUEO_RUN_ID" <<'PY'
           import json, sys, datetime
-          release, sha, digest, lt, lt_previa, actor, operativo, unidad = sys.argv[1:9]
+          release, sha, digest, lt, lt_previa, actor, operativo, unidad, bloqueo = sys.argv[1:10]
           datos = {
               "release_id": release,
               "sha": sha,
@@ -450,6 +526,7 @@ jobs:
               "sha256_unidad": unidad,
               "atestaciones_slsa_verificadas": True,
               "reconciliacion_iac_pendiente": {"variable": "asg_launch_template_version", "valor": lt},
+              "bloqueo_run_id": bloqueo,
               "desplegado_por": actor,
               "desplegado_en": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "entorno": "aws-deploy",
@@ -468,7 +545,7 @@ jobs:
       - name: Aviso de reconciliacion obligatoria antes de otra promocion
         if: success()
         run: |
-          echo "RECONCILIACION_IAC_PENDIENTE: fijar asg_launch_template_version=$IN_LT_VERSION en el tfvars de custodia y comprobar No changes con el wrapper autorizado antes de cualquier otro apply."
+          echo "RECONCILIACION_IAC_PENDIENTE: fijar asg_launch_template_version=$IN_LT_VERSION en el tfvars de custodia, comprobar No changes con el wrapper autorizado y ejecutar verificar_reconciliacion_iac.py y 'bloqueo_promocion.py liberar'. Mientras tanto el CD y el apply mutante rechazan."
 
       - name: Publicar evidencia
         if: success()
@@ -480,7 +557,7 @@ jobs:
           if-no-files-found: error
 
       - name: Renovar credenciales temporales para la recuperacion (por expiracion o fallo previo)
-        if: failure()
+        if: failure() && steps.bloqueo.outcome == 'success'
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -488,105 +565,122 @@ jobs:
           role-duration-seconds: 3600
           aws-region: us-east-2
 
-      - name: Rollback seguro (cancela refresh activo, conserva capacidad)
-        if: failure()
+      - name: Rollback seguro (solo si esta ejecucion muto; refresh propio; estado previo del bloqueo)
+        if: failure() && steps.bloqueo.outcome == 'success'
         run: |
-          if [ ! -f .mutado ]; then
-            echo "SIN_MUTACION_AWS: no se ejecuta rollback"
+          # Solo se ejecuta si ESTA ejecucion adquirio el bloqueo (steps.bloqueo). Todo el estado de recuperacion
+          # sale del bloqueo en SSM, no de archivos del runner. Una desaparicion abrupta del runner o una
+          # cancelacion NO ejecutan este paso: el bloqueo persiste y la recuperacion es asistida.
+          fallo() {
+            echo "ROLLBACK_FAILED: $1"
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase RECUPERACION_FALLIDA || true
+            exit 1
+          }
+          decidir() {
+            # Dentro de funciones llamadas con || set -e no actua: cada orden devuelve su fallo de forma explicita.
+            python3 herramientas/bloqueo_promocion.py estado --salida bloqueo-actual.json > /dev/null || return 2
+            aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG_NAME" > refreshes.json || return 3
+            aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG_NAME" > asg-actual.json || return 3
+            COMPLEMENTO=""
+            if [ -f inicio-refresh.json ]; then COMPLEMENTO=$(jq -r '.InstanceRefreshId // empty' inicio-refresh.json) || return 3; fi
+            python3 herramientas/decidir_recuperacion.py decidir --bloqueo bloqueo-actual.json \
+              --refreshes refreshes.json --asg asg-actual.json \
+              --refresh-id-complementario "$COMPLEMENTO" --salida recuperacion.json
+          }
+          tiene() { jq -e --arg a "$1" '.acciones | index($a) != null' recuperacion.json > /dev/null; }
+          esperar_refresh() {
+            local id="$1" modo="$2" max="$3" pausa="$4" res
+            for _ in $(seq 1 "$max"); do
+              aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG_NAME" \
+                --instance-refresh-ids "$id" > refreshes-actual.json || return 1
+              res=$(python3 herramientas/estado_refresh.py refreshes-actual.json --id "$id" --espera "$modo") || res="ESTADO_DESCONOCIDO"
+              case "$res" in
+                RECUPERACION_OK|CANCELADO_OK|YA_TERMINADO) return 0 ;;
+                ESPERAR|ROLLBACK_EN_PROGRESO) sleep "$pausa" ;;
+                *) echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH estado=$res"; return 1 ;;
+              esac
+            done
+            echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH: timeout esperando el refresh $id"
+            return 1
+          }
+          python3 herramientas/bloqueo_promocion.py verificar-titular > titular.json || {
+            cat titular.json
+            echo "BLOQUEO_NO_VERIFICABLE_O_AJENO: no se toca el ASG; recuperacion asistida (CD_E3_HARDENING.md)"
+            exit 1
+          }
+          decidir || { cat recuperacion.json 2> /dev/null; echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH: la decision exige al propietario (refresh ajeno, datos previos ausentes o destino prohibido)"; exit 1; }
+          DECISION=$(jq -r '.decision' recuperacion.json)
+          if [ "$DECISION" != "RECUPERAR" ]; then
+            echo "SIN_MUTACION_AWS_O_PROMOCION_VERIFICADA: decision=$DECISION; no se ejecuta rollback de ASG"
+            jq -r '.motivos[]' recuperacion.json
+            if [ "$(jq -r '.liberable_sin_reconciliacion' recuperacion.json)" = "true" ]; then
+              python3 herramientas/bloqueo_promocion.py liberar
+            else
+              echo "El bloqueo se conserva (S3 parcial o decision del propietario)."
+            fi
             exit 0
           fi
-          echo "Iniciando rollback de la version previa: $LT_ANTERIOR"
-          aws autoscaling describe-instance-refreshes \
-            --auto-scaling-group-name "$ASG_NAME" > refreshes.json
-          python3 herramientas/decidir_rollback.py refreshes.json --salida rollback.json
-          ACCION=$(jq -r '.accion' rollback.json)
-          REFRESH_ID=$(jq -r '.refresh_id // empty' rollback.json)
-          case "$ACCION" in
-            ROLLBACK_EN_PROGRESO)
-              echo "Ya hay un rollback en progreso: $REFRESH_ID; se espera su resultado"
-              ESPERANDO=1
-              for _ in $(seq 1 40); do
-                aws autoscaling describe-instance-refreshes \
-                  --auto-scaling-group-name "$ASG_NAME" > refreshes-actual.json
-                RES=$(python3 herramientas/estado_refresh.py refreshes-actual.json \
-                  --id "$REFRESH_ID" --espera recuperacion)
-                case "$RES" in
-                  RECUPERACION_OK) ESPERANDO=0; break ;;
-                  RECUPERACION_FALLIDA) echo "ROLLBACK_FAILED: rollback previo fallido"; exit 1 ;;
-                  ESPERAR) sleep 15 ;;
-                  *) echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH estado=$RES"; exit 1 ;;
-                esac
-              done
-              if [ "$ESPERANDO" -ne 0 ]; then
-                echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH: timeout esperando rollback previo"
-                exit 1
-              fi
-              ;;
-            CANCELAR_Y_ESPERAR)
-              aws autoscaling cancel-instance-refresh --auto-scaling-group-name "$ASG_NAME"
-              CONFIRMADO=""
-              for _ in $(seq 1 40); do
-                aws autoscaling describe-instance-refreshes \
-                  --auto-scaling-group-name "$ASG_NAME" > refreshes-actual.json
-                RES=$(python3 herramientas/estado_refresh.py refreshes-actual.json \
-                  --id "$REFRESH_ID" --espera cancelacion)
-                case "$RES" in
-                  CANCELADO_OK|YA_TERMINADO) CONFIRMADO=1; break ;;
-                  ESPERAR|ROLLBACK_EN_PROGRESO) sleep 15 ;;
-                  *) echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH estado=$RES"; exit 1 ;;
-                esac
-              done
-              if [ -z "$CONFIRMADO" ]; then
-                echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH: timeout esperando cancelacion"
-                exit 1
-              fi
-              ;;
-            PROCEDER)
-              echo "Sin refresh activo incompatible; se procede con el rollback"
-              ;;
-            *)
-              echo "ROLLBACK_BLOCKED_ACTIVE_REFRESH: accion desconocida $ACCION"
-              exit 1
-              ;;
-          esac
+          python3 herramientas/bloqueo_promocion.py actualizar-fase --fase "$(jq -r '.fase_a_registrar' recuperacion.json)"
+          if tiene CANCELAR_REFRESH_PROPIO; then
+            REFRESH_PROPIO=$(jq -r '.refresh_propio_a_cancelar' recuperacion.json)
+            # Revalidacion inmediata: solo se cancela si el unico refresh activo sigue siendo el registrado.
+            decidir || fallo "revalidacion previa a la cancelacion"
+            test "$(jq -r '.refresh_propio_a_cancelar // empty' recuperacion.json)" = "$REFRESH_PROPIO" || fallo "el refresh activo ya no es el propio"
+            aws autoscaling cancel-instance-refresh --auto-scaling-group-name "$ASG_NAME"
+            esperar_refresh "$REFRESH_PROPIO" cancelacion 40 15 || fallo "cancelacion del refresh propio no confirmada"
+          elif tiene ESPERAR_CANCELACION_PROPIA || tiene ESPERAR_ROLLBACK_PROPIO; then
+            esperar_refresh "$(jq -r '.refresh_propio_activo' recuperacion.json)" recuperacion 40 15 || fallo "refresh propio no resuelto"
+          fi
+          decidir || fallo "decision posterior a la espera"
+          test "$(jq -r '.decision' recuperacion.json)" = "RECUPERAR" || fallo "la decision dejo de ser RECUPERAR"
+          LT_ANTERIOR=$(jq -r '.restaurar_lt' recuperacion.json)
+          MAX_FINAL=$(jq -r '.max_size_final' recuperacion.json)
+          echo "Iniciando rollback de la version previa registrada en el bloqueo: $LT_ANTERIOR"
           # Mantener max 3 mientras se recupera: no restaurar 2 antes.
           aws autoscaling update-auto-scaling-group \
             --auto-scaling-group-name "$ASG_NAME" --max-size 3
-          aws autoscaling update-auto-scaling-group \
-            --auto-scaling-group-name "$ASG_NAME" \
-            --launch-template LaunchTemplateName="$LT_NAME",Version="$LT_ANTERIOR"
-          aws autoscaling start-instance-refresh \
-            --auto-scaling-group-name "$ASG_NAME" \
-            --strategy Rolling \
-            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120,"ScaleInProtectedInstances":"Refresh","SkipMatching":true}' > inicio-rollback.json
-          REFRESH_RB=$(jq -r '.InstanceRefreshId' inicio-rollback.json)
-          OK=""
-          for _ in $(seq 1 60); do
-            aws autoscaling describe-instance-refreshes \
-              --auto-scaling-group-name "$ASG_NAME" > refreshes-rb.json
-            RES=$(python3 herramientas/estado_refresh.py refreshes-rb.json \
-              --id "$REFRESH_RB" --espera recuperacion)
-            case "$RES" in
-              RECUPERACION_OK) OK=1; break ;;
-              RECUPERACION_FALLIDA) echo "ROLLBACK_FAILED: estado=$RES"; exit 1 ;;
-              ESPERAR) sleep 30 ;;
-              *) echo "ROLLBACK_FAILED: estado desconocido $RES"; exit 1 ;;
-            esac
-          done
-          if [ -z "$OK" ]; then
-            echo "ROLLBACK_FAILED: timeout esperando recuperacion; max_size=3 conservado"
-            exit 1
+          if tiene RESTAURAR_LT_PREVIA; then
+            aws autoscaling update-auto-scaling-group \
+              --auto-scaling-group-name "$ASG_NAME" \
+              --launch-template LaunchTemplateName="$LT_NAME",Version="$LT_ANTERIOR"
+          fi
+          if tiene INICIAR_REFRESH_RECUPERACION; then
+            aws autoscaling start-instance-refresh \
+              --auto-scaling-group-name "$ASG_NAME" \
+              --strategy Rolling \
+              --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120,"ScaleInProtectedInstances":"Refresh","SkipMatching":true}' > inicio-rollback.json
+            REFRESH_RB=$(jq -r '.InstanceRefreshId // empty' inicio-rollback.json)
+            test -n "$REFRESH_RB" || fallo "el refresh de recuperacion no devolvio id"
+            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase RECUPERACION_EN_CURSO --refresh-recuperacion-id "$REFRESH_RB" || fallo "id de recuperacion no registrado"
+          else
+            REFRESH_RB=$(jq -r '.refresh_recuperacion_id // empty' bloqueo-actual.json)
+          fi
+          if [ -n "$REFRESH_RB" ]; then
+            esperar_refresh "$REFRESH_RB" recuperacion 60 30 || fallo "timeout o fallo esperando la recuperacion; max_size=3 conservado"
           fi
           aws autoscaling describe-auto-scaling-groups \
             --auto-scaling-group-names "$ASG_NAME" > asg-rollback.json
           python3 herramientas/estado_asg.py asg-rollback.json \
-            --minimo 2 --nodos 2 --salida estado-rollback.json
+            --minimo 2 --nodos 2 --salida estado-rollback.json || fallo "nodos InService insuficientes"
           VERSION=$(jq -r '.launch_template_version' estado-rollback.json)
-          test "$VERSION" = "$LT_ANTERIOR" || { echo "ROLLBACK_FAILED: LT no restaurada ($VERSION != $LT_ANTERIOR)"; exit 1; }
+          test "$VERSION" = "$LT_ANTERIOR" || fallo "LT no restaurada ($VERSION != $LT_ANTERIOR)"
+          AZS=$(jq -r '[.AutoScalingGroups[0].Instances[] | select(.LifecycleState=="InService") | .AvailabilityZone] | unique | length' asg-rollback.json)
+          test "$AZS" -eq 2 || fallo "AZ distintas=$AZS"
           SALUDABLES=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
             --query 'TargetHealthDescriptions' --output json \
             | jq '[.[] | select(.TargetHealth.State=="healthy")] | length')
-          test "$SALUDABLES" -eq 2 || { echo "ROLLBACK_FAILED: targets=$SALUDABLES"; exit 1; }
+          test "$SALUDABLES" -eq 2 || fallo "targets=$SALUDABLES"
+          # Restauracion de capacidad CONDICIONADA a la evidencia anterior (LT previa, 2 sanos, 2 AZ).
+          test "$MAX_FINAL" = "2" || fallo "max_size previo registrado inesperado ($MAX_FINAL)"
           aws autoscaling update-auto-scaling-group \
             --auto-scaling-group-name "$ASG_NAME" --max-size 2
-          echo "ROLLBACK_OK: version previa restaurada con 2 nodos sanos"
+          python3 herramientas/bloqueo_promocion.py actualizar-fase --fase RECUPERADA || fallo "fase RECUPERADA no registrada"
+          python3 herramientas/bloqueo_promocion.py pasar-a-reconciliacion || fallo "reconciliacion no registrada"
+          echo "ROLLBACK_OK: version previa restaurada con 2 nodos sanos; reconciliacion IaC pendiente"
+
+      - name: Registrar la cancelacion del operador en el bloqueo (sin tocar AWS)
+        if: cancelled() && steps.bloqueo.outcome == 'success'
+        run: |
+          # GitHub concede un margen limitado a los pasos de cancelacion; el bloqueo conserva la fase y el
+          # propietario recupera con el procedimiento asistido. Este paso solo anota el evento.
+          python3 herramientas/bloqueo_promocion.py registrar-evento --evento CANCELADO_POR_OPERADOR || true
