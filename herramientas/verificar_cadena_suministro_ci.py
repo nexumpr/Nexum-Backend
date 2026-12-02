@@ -64,6 +64,7 @@ ESCRITURAS_PERMITIDAS: dict[tuple[str, str, str], str] = {
     ("go-backend.yml", "cadena-suministro", "id-token"): "Atestacion SLSA del SBOM (RFC-008)",
     ("go-backend.yml", "cadena-suministro", "attestations"): "Atestacion SLSA del SBOM (RFC-008)",
     ("cd-backend.yml", "despliegue", "id-token"): "OIDC efimero para el despliegue manual (I-090)",
+    ("cd-oidc-prueba.yml", "oidc", "id-token"): "OIDC efimero para la prueba de autenticacion de solo lectura (Q31-E2)",
 }
 
 ACCIONES_SIN_SHA_PERMITIDAS: dict[str, str] = {}

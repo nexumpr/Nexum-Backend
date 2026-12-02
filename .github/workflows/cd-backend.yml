@@ -1,10 +1,18 @@
 name: CD Backend (manual, con autorizacion)
 
-# I-090 — promocion manual de un artefacto verificado. NO se ejecuta en PR ni en push.
-# Requiere: workflow_dispatch en main, entorno protegido `aws-deploy` con revisores,
-# CD_HABILITADO=true, ENVIRONMENT_PROTECTION_CONFIRMED=aws-deploy, run de CI verde
-# del SHA exacto, frase AUTORIZO_DESPLIEGUE_<sha>, artefacto binario-<sha> y LT con
-# el release. Sin credenciales estaticas, sin terraform, sin Docker.
+# I-090 / Q31-E2 — promocion manual de un artefacto verificado. NO se ejecuta en PR ni en push.
+# Capacidad ADICIONAL y OPCIONAL: no sustituye ni impide el procedimiento asistido del propietario
+# (push, PR, merge por SHA, plan/apply autorizado de IaC, publicacion S3, Instance Refresh y rollback con Gates).
+# Aprobacion humana UNIPERSONAL (nexumpr, entorno aws-deploy): no es separacion independiente de cuatro ojos.
+#
+# Requiere: workflow_dispatch en main, entorno protegido `aws-deploy` (revisor unico nexumpr, solo main),
+# CD_HABILITADO=true, ENVIRONMENT_PROTECTION_CONFIRMED=aws-deploy, run de CI verde del SHA exacto,
+# atestaciones SLSA verificadas, frase AUTORIZO_DESPLIEGUE_<sha>, artefactos binario-<sha> y sbom-spdx-<sha>
+# y un Launch Template con el release. Sin credenciales estaticas, sin IaC, sin Docker.
+#
+# Dos SHA distintos: el CODIGO OPERATIVO (scripts y verificadores) sale SIEMPRE de `github.sha`, el commit
+# de main desde el que se despacha el workflow; el SHA del ARTEFACTO (`inputs.sha`) solo identifica el run de
+# CI y el release, y su contenido (la unidad systemd) se trata como DATO, nunca se ejecuta.
 #
 # Inputs no confiables se transportan SIEMPRE por variables de entorno y se validan
 # antes de usarse; nunca se interpolan dentro de scripts shell.
@@ -26,6 +34,10 @@ on:
         type: string
       sha256_binario:
         description: "SHA-256 del binario linux/arm64 (64 hex)"
+        required: true
+        type: string
+      sha256_unidad:
+        description: "SHA-256 de infra/systemd/nexum-backend.service del release (64 hex)"
         required: true
         type: string
       autorizacion:
@@ -67,20 +79,38 @@ jobs:
       IN_SHA: ${{ inputs.sha }}
       IN_RUN_ID: ${{ inputs.run_id }}
       IN_DIGEST: ${{ inputs.sha256_binario }}
+      IN_DIGEST_UNIDAD: ${{ inputs.sha256_unidad }}
       IN_AUTORIZACION: ${{ inputs.autorizacion }}
       IN_LT_VERSION: ${{ inputs.lt_version }}
       IN_CONFIRMAR: ${{ inputs.confirmar }}
       CD_HABILITADO: ${{ vars.CD_HABILITADO }}
       ENV_CONFIRMADO: ${{ vars.ENVIRONMENT_PROTECTION_CONFIRMED }}
     steps:
-      - name: Checkout del SHA autorizado
+      - name: Checkout del codigo operativo (commit de main desde el que se despacha)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout del SHA del artefacto (solo dato, la unidad systemd; no se ejecuta)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
+          path: fuente-artefacto
+          sparse-checkout: infra/systemd/nexum-backend.service
+          sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      - name: Verificar que el SHA del artefacto pertenece al historial de main
+        run: |
+          git cat-file -e "$IN_SHA^{commit}"
+          git merge-base --is-ancestor "$IN_SHA" "$GITHUB_SHA"
+          echo "artefacto $IN_SHA es ancestro del codigo operativo $GITHUB_SHA"
 
       - name: Validar autorizacion, version y confirmacion
         run: |
+          [[ "$IN_DIGEST_UNIDAD" =~ ^[0-9a-f]{64}$ ]] || { echo "SHA256_UNIDAD_INVALIDO"; exit 1; }
           python3 herramientas/verificar_autorizacion_despliegue.py \
             --sha "$IN_SHA" \
             --release-id "$IN_RELEASE_ID" \
@@ -104,13 +134,14 @@ jobs:
             --artefactos-json artefactos.json \
             --artefactos "binario-$IN_SHA,sbom-spdx-$IN_SHA"
 
-      - name: Verificar entorno protegido con revisores (falla cerrado)
+      - name: Verificar entorno protegido (revisor unico, sin self-review bloqueado, solo main; falla cerrado)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$ENV_CONFIRMADO" = "aws-deploy"
           gh api "repos/${{ github.repository }}/environments/aws-deploy" > entorno.json
-          python3 herramientas/verificar_entorno_protegido.py entorno.json
+          gh api "repos/${{ github.repository }}/environments/aws-deploy/deployment-branch-policies" > politicas-ramas.json
+          python3 herramientas/verificar_entorno_protegido.py entorno.json politicas-ramas.json
 
       - name: Descargar binario del run de CI
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -132,6 +163,31 @@ jobs:
           path: artefacto/sbom
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
+
+      - name: Verificar atestaciones SLSA del binario y del SBOM (run de origen exacto)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for OBJ in artefacto/nexum-backend-linux-arm64 artefacto/sbom/sbom.spdx.json; do
+            gh attestation verify "$OBJ" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/go-backend.yml" \
+              --source-digest "$IN_SHA" \
+              --source-ref refs/heads/main
+          done
+
+      - name: Verificar la unidad systemd del release (dato del SHA del artefacto)
+        run: |
+          UNIDAD=fuente-artefacto/infra/systemd/nexum-backend.service
+          test -f "$UNIDAD"
+          test "$(sha256sum "$UNIDAD" | cut -d' ' -f1)" = "$IN_DIGEST_UNIDAD"
+          cp "$UNIDAD" artefacto/nexum-backend.service
+
+      - name: Trazabilidad del SBOM (digest y tamano)
+        run: |
+          sha256sum artefacto/sbom/sbom.spdx.json
+          wc -c < artefacto/sbom/sbom.spdx.json
+          python3 -c "import json,sys; d=json.load(open('artefacto/sbom/sbom.spdx.json')); assert d.get('spdxVersion','').startswith('SPDX-'), 'SBOM no es SPDX'; print('spdx', d['spdxVersion'], 'paquetes', len(d.get('packages', [])))"
 
       - name: Publicar artefacto verificado para el despliegue
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -160,13 +216,18 @@ jobs:
       IN_RELEASE_ID: ${{ inputs.release_id }}
       IN_SHA: ${{ inputs.sha }}
       IN_DIGEST: ${{ inputs.sha256_binario }}
+      IN_DIGEST_UNIDAD: ${{ inputs.sha256_unidad }}
       IN_LT_VERSION: ${{ inputs.lt_version }}
       IN_LT_PREVIA: ${{ inputs.lt_version_previa }}
+      CUENTA_AWS: "713797602090"
+      ROL_ESPERADO: nexum-h08i-github-cd-deploy
+      PROMOCION_ASISTIDA_ACTIVA: ${{ vars.PROMOCION_ASISTIDA_ACTIVA }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
     steps:
-      - name: Checkout del SHA autorizado
+      - name: Checkout del codigo operativo (commit de main desde el que se despacha)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Descargar release verificado
@@ -175,17 +236,31 @@ jobs:
           name: release-verificado-${{ inputs.sha }}
           path: release
 
-      - name: Verificar integridad antes de desplegar
+      - name: Verificar integridad antes de desplegar (binario y unidad)
         run: |
           test -f release/nexum-backend-linux-arm64
           test "$(sha256sum release/nexum-backend-linux-arm64 | cut -d' ' -f1)" = "$IN_DIGEST"
+          test -f release/nexum-backend.service
+          test "$(sha256sum release/nexum-backend.service | cut -d' ' -f1)" = "$IN_DIGEST_UNIDAD"
+
+      - name: No hay promocion asistida declarada en curso
+        run: |
+          test "$PROMOCION_ASISTIDA_ACTIVA" != "true" || { echo "PROMOCION_ASISTIDA_EN_CURSO: el propietario declaro una promocion asistida activa"; exit 1; }
+          test "$AWS_DEPLOY_ROLE_ARN" = "arn:aws:iam::$CUENTA_AWS:role/$ROL_ESPERADO" || { echo "ROL_DE_DESPLIEGUE_INESPERADO"; exit 1; }
 
       - name: Autenticacion OIDC sin credenciales estaticas
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           role-session-name: cd-backend-${{ inputs.sha }}
+          role-duration-seconds: 3600
           aws-region: us-east-2
+
+      - name: Comprobar la identidad AWS efectiva (cuenta y rol exactos)
+        run: |
+          aws sts get-caller-identity --output json > identidad.json
+          python3 herramientas/verificar_identidad_aws.py identidad.json \
+            --cuenta "$CUENTA_AWS" --rol "$ROL_ESPERADO" --prefijo-sesion cd-backend-
 
       - name: Verificar 2 nodos sanos antes de mutar y capturar estado previo
         run: |
@@ -203,6 +278,18 @@ jobs:
           fi
           echo "LT_ANTERIOR=$LT_ANTERIOR" >> "$GITHUB_ENV"
 
+      - name: Exclusion mutua con la promocion asistida y capacidad multi-AZ
+        run: |
+          ACTIVOS=$(aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG_NAME" \
+            --query "length(InstanceRefreshes[?Status=='InProgress' || Status=='Pending' || Status=='Cancelling' || Status=='RollbackInProgress'])" --output text)
+          echo "refreshes_activos=$ACTIVOS"
+          test "$ACTIVOS" = "0" || { echo "REFRESH_ACTIVO_EN_CURSO: otra promocion (asistida o CD) esta en ejecucion"; exit 1; }
+          DESEADA=$(jq -r '.AutoScalingGroups[0].DesiredCapacity' asg-antes.json)
+          AZS=$(jq -r '[.AutoScalingGroups[0].Instances[] | select(.LifecycleState=="InService") | .AvailabilityZone] | unique | length' asg-antes.json)
+          echo "desired=$DESEADA az_distintas=$AZS"
+          test "$DESEADA" -eq 2
+          test "$AZS" -eq 2
+
       - name: Verificar release en el Launch Template (I-020)
         run: |
           test -n "$ARTIFACT_BUCKET" || { echo "ARTIFACT_DELIVERY_BLOCKED: falta ARTIFACT_BUCKET"; exit 1; }
@@ -212,41 +299,34 @@ jobs:
             --bucket "$ARTIFACT_BUCKET" --release-id "$IN_RELEASE_ID" \
             --sha256 "$IN_DIGEST" --version "$IN_LT_VERSION"
 
-      - name: Publicar binario en S3 de forma inmutable
+      - name: Publicar binario y unidad systemd en S3 de forma inmutable
         run: |
           test -n "$ARTIFACT_BUCKET" || { echo "ARTIFACT_DELIVERY_BLOCKED: falta ARTIFACT_BUCKET"; exit 1; }
-          CLAVE="releases/$IN_RELEASE_ID/nexum-backend-linux-arm64"
-          PUT=0
-          aws s3api put-object \
-            --bucket "$ARTIFACT_BUCKET" --key "$CLAVE" \
-            --body release/nexum-backend-linux-arm64 \
-            --checksum-algorithm SHA256 \
-            --server-side-encryption AES256 \
-            --if-none-match "*" > put.json || PUT=$?
-          # El publicador es de SOLO ESCRITURA: la bucket policy le deniega s3:GetObject,
-          # y HeadObject exige exactamente esa accion (AWS S3 API, HeadObject). Por eso
-          # no se consulta el objeto con este rol: la verificacion se apoya en la respuesta
-          # de PutObject (ChecksumSHA256) y en la inmutabilidad de la clave (If-None-Match).
-          # Ante 412 se falla cerrado: sin una identidad verificadora aprobada no se puede
-          # demostrar que el contenido preexistente coincida, y no se declara idempotencia.
-          if [ "$PUT" -ne 0 ]; then
-            echo "ARTIFACT_PUBLISH_CONFLICT: la clave ya existe (412) o la publicacion fallo (exit $PUT)."
-            echo "Sin identidad verificadora aprobada no se acredita idempotencia; abortando."
-            exit 1
-          fi
-          python3 herramientas/decidir_publicacion_s3.py \
-            --put-exit "$PUT" --sha256 "$IN_DIGEST"
-          python3 - <<'PY'
-          import json
-          import sys
-
-          with open("put.json", encoding="utf-8") as manejador:
-              respuesta = json.load(manejador)
-          checksum = respuesta.get("ChecksumSHA256", "")
-          if not checksum:
-              sys.exit("PutObject no devolvio ChecksumSHA256: falla cerrado")
-          print(f"checksum_s3={checksum}")
-          PY
+          publicar() {
+            local clave="$1" archivo="$2" digest="$3"
+            local b64
+            b64=$(python3 -c "import base64,sys; print(base64.b64encode(bytes.fromhex(sys.argv[1])).decode())" "$digest")
+            local put=0
+            aws s3api put-object \
+              --bucket "$ARTIFACT_BUCKET" --key "$clave" \
+              --body "$archivo" \
+              --checksum-algorithm SHA256 --checksum-sha256 "$b64" \
+              --server-side-encryption AES256 \
+              --if-none-match "*" > put.json || put=$?
+            # El publicador es de SOLO ESCRITURA: la bucket policy le deniega s3:GetObject, y HeadObject exige
+            # esa accion. La verificacion se apoya en la respuesta de PutObject (ChecksumSHA256) y en la
+            # inmutabilidad de la clave (If-None-Match). Ante 412 se falla cerrado: sin una identidad
+            # verificadora aprobada no se puede demostrar que el contenido preexistente coincida.
+            if [ "$put" -ne 0 ]; then
+              echo "ARTIFACT_PUBLISH_CONFLICT: $clave ya existe (412) o la publicacion fallo (exit $put)."
+              echo "Sin identidad verificadora aprobada no se acredita idempotencia; abortando."
+              exit 1
+            fi
+            python3 herramientas/decidir_publicacion_s3.py --put-exit "$put" --sha256 "$digest"
+            python3 -c "import json,sys; r=json.load(open('put.json')); assert r.get('ChecksumSHA256')==sys.argv[1], 'checksum devuelto distinto'; print('checksum_s3_ok', sys.argv[2])" "$b64" "$clave"
+          }
+          publicar "releases/$IN_RELEASE_ID/nexum-backend-linux-arm64" release/nexum-backend-linux-arm64 "$IN_DIGEST"
+          publicar "releases/$IN_RELEASE_ID/nexum-backend.service" release/nexum-backend.service "$IN_DIGEST_UNIDAD"
 
       - name: Comprobar 2 nodos sanos antes de mutar
         run: |
@@ -273,20 +353,35 @@ jobs:
             --auto-scaling-group-name "$ASG_NAME" \
             --launch-template LaunchTemplateName="$LT_NAME",Version="$IN_LT_VERSION"
 
-      - name: Iniciar instance refresh (100% healthy, max 150%)
+      - name: Iniciar instance refresh (100% healthy, max 150%, checkpoints 50/100 con 120 s)
         run: |
+          # ScaleInProtectedInstances=Refresh: las instancias estan protegidas contra scale-in y sin esta
+          # preferencia el refresh se queda en 0 %. Checkpoints al 50 % y 100 % con 120 s de espera:
+          # la vigilancia del siguiente paso detiene la promocion si hay fallos de disponibilidad.
           aws autoscaling start-instance-refresh \
             --auto-scaling-group-name "$ASG_NAME" \
             --strategy Rolling \
-            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120}'
+            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120,"ScaleInProtectedInstances":"Refresh","SkipMatching":true,"CheckpointPercentages":[50,100],"CheckpointDelay":120}'
 
-      - name: Esperar el instance refresh
+      - name: Esperar el instance refresh con vigilancia de disponibilidad
         run: |
+          # Mecanismo de parada: 2 sondeos consecutivos con algun fallo (3 rutas HTTPS) o un estado
+          # terminal no exitoso detienen la promocion y activan el rollback. Tope: 60 iteraciones de 30 s.
+          FALLOS_SEGUIDOS=0
           for _ in $(seq 1 60); do
             ESTADO=$(aws autoscaling describe-instance-refreshes \
               --auto-scaling-group-name "$ASG_NAME" \
               --query 'InstanceRefreshes[0].Status' --output text)
-            echo "estado=$ESTADO"
+            if python3 herramientas/sondear_api.py --base-url "$API_BASE_URL" --intentos 1 --max-fallos 0 > sondeo.json; then
+              FALLOS_SEGUIDOS=0
+            else
+              FALLOS_SEGUIDOS=$((FALLOS_SEGUIDOS + 1))
+            fi
+            echo "estado=$ESTADO fallos_seguidos=$FALLOS_SEGUIDOS sondeo=$(cat sondeo.json)"
+            if [ "$FALLOS_SEGUIDOS" -ge 2 ]; then
+              echo "DISPONIBILIDAD_DEGRADADA: se detiene la promocion"
+              exit 1
+            fi
             case "$ESTADO" in
               Successful) exit 0 ;;
               Failed|Cancelled|RollbackInProgress|RollbackFailed) exit 1 ;;
@@ -335,16 +430,24 @@ jobs:
           echo "GET /api/v1/health/ready -> $CODIGO"
           test "$CODIGO" = "200"
 
+      - name: Sondeo de disponibilidad sostenido (10 rondas x 3 rutas, 0 fallos)
+        run: |
+          python3 herramientas/sondear_api.py --base-url "$API_BASE_URL" --intentos 10 --intervalo 3 --max-fallos 0
+
       - name: Registrar evidencia de despliegue
         if: success()
         run: |
-          python3 - "$IN_RELEASE_ID" "$IN_SHA" "$IN_DIGEST" "$IN_LT_VERSION" "$IN_LT_PREVIA" "$GITHUB_ACTOR" <<'PY'
+          python3 - "$IN_RELEASE_ID" "$IN_SHA" "$IN_DIGEST" "$IN_LT_VERSION" "$IN_LT_PREVIA" "$GITHUB_ACTOR" "$GITHUB_SHA" "$IN_DIGEST_UNIDAD" <<'PY'
           import json, sys, datetime
-          release, sha, digest, lt, lt_previa, actor = sys.argv[1:7]
+          release, sha, digest, lt, lt_previa, actor, operativo, unidad = sys.argv[1:9]
           datos = {
               "release_id": release,
               "sha": sha,
+              "sha_codigo_operativo": operativo,
               "sha256_binario": digest,
+              "sha256_unidad": unidad,
+              "atestaciones_slsa_verificadas": True,
+              "reconciliacion_iac_pendiente": {"variable": "asg_launch_template_version", "valor": lt},
               "desplegado_por": actor,
               "desplegado_en": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "entorno": "aws-deploy",
@@ -360,6 +463,11 @@ jobs:
           print(json.dumps(datos, ensure_ascii=False))
           PY
 
+      - name: Aviso de reconciliacion obligatoria antes de otra promocion
+        if: success()
+        run: |
+          echo "RECONCILIACION_IAC_PENDIENTE: fijar asg_launch_template_version=$IN_LT_VERSION en el tfvars de custodia y comprobar No changes con el wrapper autorizado antes de cualquier otro apply."
+
       - name: Publicar evidencia
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -368,6 +476,15 @@ jobs:
           path: evidencia-deploy.json
           retention-days: 30
           if-no-files-found: error
+
+      - name: Renovar credenciales temporales para la recuperacion (por expiracion o fallo previo)
+        if: failure()
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: cd-backend-rollback-${{ inputs.sha }}
+          role-duration-seconds: 3600
+          aws-region: us-east-2
 
       - name: Rollback seguro (cancela refresh activo, conserva capacidad)
         if: failure()
@@ -439,7 +556,7 @@ jobs:
           aws autoscaling start-instance-refresh \
             --auto-scaling-group-name "$ASG_NAME" \
             --strategy Rolling \
-            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120}' > inicio-rollback.json
+            --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":120,"ScaleInProtectedInstances":"Refresh","SkipMatching":true}' > inicio-rollback.json
           REFRESH_RB=$(jq -r '.InstanceRefreshId' inicio-rollback.json)
           OK=""
           for _ in $(seq 1 60); do

@@ -86,3 +86,13 @@ binario, SBOM y unidad, y las verificaciones aplicadas. **No contiene secretos.*
 - `v0.22.0` **no existe**: falta el `main` definitivo de la release consolidada y el Gate.
 - OIDC sigue bloqueado; el CD asistido no se presenta como CD automático.
 - No se ha tocado `opencode.json`, IAM, S3, Terraform ni el ASG.
+
+## Complemento: CD opcional de Q31-E2 (2026-12-02)
+
+El CD (`cd-backend.yml`) es una capacidad **adicional y opcional**; este procedimiento asistido **permanece vigente** y es el mecanismo de recuperación si GitHub Actions falla o el CD está deshabilitado. La aprobación del CD es humana **unipersonal** (`nexumpr`); no es separación independiente de cuatro ojos. Detalle en `CD_E2_PREPARACION.md`.
+
+Reglas de coordinación para evitar escritores simultáneos sobre el ASG:
+
+1. **Antes** de una promoción asistida: comprobar que no hay un run de `cd-backend.yml` en curso (`gh run list --workflow cd-backend.yml --status in_progress`) y, si se desea, declarar `PROMOCION_ASISTIDA_ACTIVA=true` (el CD la rechaza); volver a `false` al terminar.
+2. **Después** de cualquier promoción directa sobre el ASG (CD o asistida): fijar `asg_launch_template_version` en el tfvars de custodia y comprobar `No changes` con el wrapper antes de otro apply.
+3. El CD nunca crea Launch Templates, ARN de IAM ni bundles: eso sigue siendo el procedimiento asistido con Gates.

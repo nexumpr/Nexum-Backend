@@ -2725,3 +2725,14 @@ aislamiento 183 de 186 atendidas por la instancia restante (3 en los primeros 5 
 acumulados, sin cobertura ante terminacion abrupta) y no se ejercitaron. Q34 pasa a PASS. Proyeccion no oficial: 84.57 conservadora
 (25 PASS / 8 PARTIAL / 1 FAIL) y 92.08 si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28. Tag y Release
 `v0.24.0+2736ad7c91ad` publicados.
+
+**Q31 - E1 y E2 (2026-12-02).** Diagnostico de solo lectura: el bloqueo OIDC historico (SCP `p-ys0pa0u8`) provino de simulaciones
+(nunca hubo intento real; CloudTrail sin eventos); hoy la simulacion da Allowed y ListOpenIDConnectProviders funciona. E1 con Gate:
+`iam create-open-id-connect-provider` OK (la SCP no bloquea; ARN `…oidc-provider/token.actions.githubusercontent.com`) y environment
+`aws-deploy` (revisor unico nexumpr id 349666511, `prevent_self_review=false`, `can_admins_bypass=false`, solo rama `main`;
+variables no secretas; `CD_HABILITADO=false`); roles existentes y ruleset sin cambios; el hook bloquea `gh api` de escritura, por eso el
+script de GitHub lo ejecuto el administrador. E2 (PR): `cd-backend.yml` corregido (codigo operativo de `github.sha` vs SHA del artefacto
+como dato, SLSA, unidad systemd inmutable, `ScaleInProtectedInstances=Refresh`, checkpoints 50/100, sondeo sostenido, exclusion mutua
+con la promocion asistida, renovacion de credenciales para el rollback), `cd-oidc-prueba.yml` de solo lectura aislado
+(`aws-oidc-prueba` y rol RO independientes; propuestos, no creados), verificador de entorno estricto y pruebas. La aprobacion del CD es
+humana UNIPERSONAL (no cuatro ojos); el CD complementa, no sustituye, el procedimiento asistido. Q31 sigue PARTIAL; sin ejecucion de CD/OIDC.

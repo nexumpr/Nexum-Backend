@@ -70,6 +70,7 @@ class RepositorioReal(unittest.TestCase):
                 "go-backend.yml:cadena-suministro:id-token",
                 "go-backend.yml:cadena-suministro:attestations",
                 "cd-backend.yml:despliegue:id-token",
+                "cd-oidc-prueba.yml:oidc:id-token",
             },
         )
 
@@ -136,6 +137,49 @@ jobs:
         resultado = _verificar(texto, nombre="go-backend.yml")
         self.assertEqual(resultado["resultado"], "CADENA_SUMINISTRO_CI_PASS", resultado["problemas"])
         self.assertIn("go-backend.yml:calidad:id-token", resultado["workflows"]["go-backend.yml"]["escrituras_permitidas"])
+
+    def test_id_token_de_la_prueba_oidc_solo_en_su_job(self) -> None:
+        cuerpo = """name: Prueba
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  JOBID:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: echo ok
+"""
+        autorizado = _verificar(cuerpo.replace("JOBID", "oidc"), nombre="cd-oidc-prueba.yml")
+        self.assertEqual(autorizado["resultado"], "CADENA_SUMINISTRO_CI_PASS", autorizado["problemas"])
+        self.assertIn(
+            "cd-oidc-prueba.yml:oidc:id-token",
+            autorizado["workflows"]["cd-oidc-prueba.yml"]["escrituras_permitidas"],
+        )
+        # Otro job del mismo workflow, u otro workflow con el mismo job, NO hereda la excepcion.
+        otro_job = _verificar(cuerpo.replace("JOBID", "otro"), nombre="cd-oidc-prueba.yml")
+        self.assertTrue(any("no autorizado" in p for p in otro_job["problemas"]), otro_job["problemas"])
+        otro_wf = _verificar(cuerpo.replace("JOBID", "oidc"), nombre="otro-workflow.yml")
+        self.assertTrue(any("no autorizado" in p for p in otro_wf["problemas"]), otro_wf["problemas"])
+
+    def test_id_token_global_en_la_prueba_oidc_rechazado(self) -> None:
+        texto = """name: Prueba
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  oidc:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+        resultado = _verificar(texto, nombre="cd-oidc-prueba.yml")
+        self.assertTrue(any("escritura global" in p for p in resultado["problemas"]), resultado["problemas"])
 
     def test_permiso_desconocido_rechazado(self) -> None:
         texto = WORKFLOW_OK.replace("  contents: read", "  contents: read\n  permisos-inventados: read")
