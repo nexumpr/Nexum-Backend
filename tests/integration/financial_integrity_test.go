@@ -220,6 +220,9 @@ func (r resumenDelLibro) AggregateMovements(_ context.Context, userID string, de
 	defer r.libro.mu.Unlock()
 	var total appSummary.MovementTotals
 	for _, m := range r.libro.movimientos[userID] {
+		if m.Deleted { // el tombstone de E031 no suma (los adaptadores lo excluyen)
+			continue
+		}
 		if m.OccurredAt.Before(desde) || !m.OccurredAt.Before(hasta) {
 			continue
 		}
@@ -289,7 +292,12 @@ func (d dashboardDelLibro) ListActiveGoals(_ context.Context, userID string, lim
 func (d dashboardDelLibro) ListLatestMovements(_ context.Context, userID string, limit int) ([]appMovements.Movement, error) {
 	d.libro.mu.Lock()
 	defer d.libro.mu.Unlock()
-	salida := append([]appMovements.Movement(nil), d.libro.movimientos[userID]...)
+	var salida []appMovements.Movement
+	for _, m := range d.libro.movimientos[userID] {
+		if !m.Deleted {
+			salida = append(salida, m)
+		}
+	}
 	sort.Slice(salida, func(i, j int) bool {
 		if !salida[i].OccurredAt.Equal(salida[j].OccurredAt) {
 			return salida[i].OccurredAt.After(salida[j].OccurredAt)
@@ -548,7 +556,7 @@ func (u usoDelLibro) AggregateExpenses(_ context.Context, userID string, desde, 
 	defer u.libro.mu.Unlock()
 	gastos := map[string]int64{}
 	for _, m := range u.libro.movimientos[userID] {
-		if m.Type != appMovements.TypeExpense {
+		if m.Deleted || m.Type != appMovements.TypeExpense {
 			continue
 		}
 		if m.OccurredAt.Before(desde) || !m.OccurredAt.Before(hasta) {
