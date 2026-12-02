@@ -19,11 +19,11 @@ Fuente de los nombres: variables del bundle de secretos `v5` (`s3://nexum-h08i-s
 
 ---
 
-## Política de rotación de secretos — PROPUESTA (2026-12-02)
+## Política de rotación de secretos — RATIFICADA DOCUMENTALMENTE (2026-12-02)
 
 | Campo | Valor |
 |---|---|
-| Estado | **PROPUESTA pendiente de ratificación del propietario** (`nexumpr`). Sin ratificación no es política vigente |
+| Estado | **RATIFICADA solo a nivel documental por `nexumpr` el 2026-12-02**, con plazos, responsables, tolerancias y condiciones de abajo, **excepto** la condición 5 (aceptación anticipada de cortes por rotación JWT), que NO se ratificó: la rotación JWT sin coexistencia exige RFC y Gate específico antes de ejecutarse, priorizando continuidad de sesiones y disponibilidad. No se implementa ahora el cargador de claves anteriores ni se ejecuta ninguna rotación |
 | Qué es | Documento de gobierno. **No rota nada, no promete fechas de ejecución y no acredita rotación real** (`NOT_RUN` toda rotación salvo Redis 2026-11-30) |
 | Qué no es | No afirma cumplimiento normativo. Q6 sigue sin PASS por rotación (ver nota anterior) |
 | Fuentes | Este inventario; `sdd/_control/H08/PROCEDIMIENTO_ROTACION_CLAVES_FCM.md`; `sdd/_control/H08/ROTACION_SECRETOS_I060.md`; `sdd/_control/H08/INCIDENTE_REDIS_CIERRE_H09.md`; `REDIS_RBAC_2026-11-28.md`; `herramientas/ensayar_rotacion_secretos_h09.py` (ensayo sintético local); código en `internal/infrastructure/security/` y `cmd/server/oleada4_secrets.go` |
@@ -74,21 +74,21 @@ Disparadores: exposición o sospecha de exposición de un valor (impresión, log
 4. Se registra el incidente (`MATRIZ_INCIDENTES.md`) y, tras rotar, se sanean las copias locales con Gate. Lección del incidente Redis de 2026-11-30: acreditar por separado lo configurado y lo efectivamente rechazado.
 5. El calendario se reinicia desde la fecha de la rotación extraordinaria.
 
-### Condiciones propuestas para ratificar
+### Condiciones ratificadas (2026-12-02; la 5 NO fue ratificada)
 
-Un único Gate documental. Ratificar supone aceptar que:
+Gate documental único, resuelto por `nexumpr` en el chat: ratificadas las condiciones 1-4 y 6-8; la 5 queda sin aceptar. Ratificar supone aceptar que:
 
 1. **Periodicidades**: Redis 90 días; JWT, cursor, HMAC de login y sello de recuperación 180 días (una sola ventana); FCM 12 meses; identidades operativas estáticas 90 días.
 2. **Primeras fechas límite**: Redis 2027-02-28; ventana de 180 días 2027-03-01; FCM 2027-12-01. Para las familias «sin evidencia», la fecha de última rotación se fija al rotar por primera vez.
 3. **Tolerancia**: hasta 15 días de retraso con excepción escrita; pasado ese plazo se registra como incumplimiento de la propia política.
 4. **Clave de push**: sin rotación periódica hasta decidir D-ROT-01..05 e implementar el cargador de doble clave. Plazo propuesto para esa decisión: **2027-03-31**, o aceptar expresamente que solo habrá rotación extraordinaria.
-5. **JWT sin coexistencia**: aceptar el corte breve de access tokens (≤15 min) en cada rotación, o abrir un RFC para implementar el cargador de `kid` previos.
+5. **JWT sin coexistencia — NO ratificada la aceptación del corte**: el propietario no acepta de antemano interrupciones por rotación JWT. Antes de rotar JWT se evalúa mediante RFC y Gate específico (continuidad de sesiones y disponibilidad primero). No se implementa ahora el cargador de `kid` previos.
 6. **Identidades operativas**: el administrador entrega un inventario de credenciales estáticas (sin valores) antes de **2027-01-15**; hasta entonces su estado es «sin evidencia».
 7. **Cada rotación sigue exigiendo su propio Gate**, ventana y evidencia sanitizada; esta ratificación no autoriza ninguna ejecución.
 8. **Límite reconocido**: no hay recordatorios automáticos ni cuatro ojos; el cumplimiento depende del administrador. La ratificación no declara cumplimiento normativo ni cambia Q6 ni Q19.
 
 ### Limitaciones
 
-- Estado: **propuesto** (no ratificado), no ejecutado y no probado en producción. Lo implementado se limita al ensayo sintético local y a la rotación Redis ya registrada.
+- Estado: **ratificado solo documentalmente** (salvo la condición 5), no ejecutado y no probado en producción. Lo implementado se limita al ensayo sintético local y a la rotación Redis ya registrada.
 - Última rotación acreditada: solo Redis. Las demás familias figuran «sin evidencia».
 - Los cortes descritos se infieren del código y de las specs; no se midieron en AWS.
