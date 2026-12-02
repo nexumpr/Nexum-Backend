@@ -80,6 +80,37 @@ Leyenda de ubicaciones: `AUD` = `sdd/_control/H08/AUDITORIA_DEVSECOPS_34_FINAL.m
 | Q33 | Logs/métricas sin PII | PASS | logs estructurados, heartbeats de workers (`scheduler`, `purge`, `fcm_outbox`, `readall`) y trazas en las dos EC2; WAF logs activos | `sdd/_control/H08/CIERRE_H09F.md`, CIERRE §Q24 | 3.33 | Retención de logs de 7 d | — |
 | Q34 | Runbooks, rollback y drills | PASS | Drill AWS de aislamiento de instancia (2026-12-02, con Gate): una instancia fuera del target group 151 s; 207 sondeos del cliente de toda la ejecución (línea base, aislamiento y recuperación) todos 200; en el backend, 253 solicitudes en la ventana, todas 200 y 0 con ≥ 500, y durante el aislamiento 183 de 186 las atendió la instancia restante (las 3 restantes, en los primeros 5 s de drenado); drenado 33 s, recuperación a `healthy` en 5 s; restore PITR real con Gate; RTO/RPO **ratificados**; despliegue gradual v0.24.0 con rollback preparado (LT29, bundle v4) | `EVIDENCIA_DRILL_AISLAMIENTO_Q34.md`, `CD_ASISTIDO_RELEASE_H09.md`, `DRILL_RESTORE_PITR.md` | 3.33 | Tráfico bajo; sondeos y latencia del cliente no separables por fase; la parada y re-registro automáticos del script no son una garantía (umbral de 2 fallos acumulados, sin cobertura ante terminación abrupta) y no se ejercitaron; no simula fallo de AZ ni terminación; rollback a v0.23.0 con riesgo de colisión de hash declarado | — |
 
+## Recálculo del cierre definitivo (2026-12-02) — autoevaluación provisional
+
+Misma rúbrica y fórmula (`RUTA_90_H09F.md` §1: 10 / nº de preguntas de la dimensión; PASS 100 %, PARTIAL 50 %, FAIL 0 %). No se cambian preguntas, dimensiones ni pesos. **El 84.57 anterior no es una medición nueva; esta sección lo recalcula control por control con la evidencia añadida.** La puntuación oficial la emite OpenCode/DeepSeek.
+
+**Evidencia nueva y qué control toca**
+
+| Evidencia nueva (todo ejecutado el 2026-12-02 salvo indicación) | Controles que toca | Efecto sobre el estado |
+|---|---|---|
+| Seguridad por endpoint 75/75 (`MATRIZ_SEGURIDAD_ENDPOINTS.md`; 2033 subpruebas `TestSeguridad*` en PASS; dos defectos reales corregidos con Gate: E049 y E005, **sin desplegar**) | Q14, Q15, Q16, Q17, Q26 | Ya eran PASS: se refuerza la evidencia, sin cambio de puntos. Q17 sigue sin cuota real contra Redis (N/A declarado) |
+| Integración por endpoint 75/75 (`MATRIZ_INTEGRACION_ENDPOINTS.md`; 140 pruebas nuevas en PASS; niveles N1-N3, dependencias simuladas declaradas) | Q26, Q28 | Q26 ya PASS. Q28 (certificación HTTP real) **no** cambia: el nivel N4 no se reejecutó |
+| Mutación ampliada (Q3): 190 IDs únicos, 185 válidos + 5 equivalentes justificados; 184/185 en la corrida principal (646 s) + 16/16 en la corrida focalizada de `movements.go`; 16 archivos | Q3 | El criterio literal (mutación real con umbral en CI) ya contaba en el escenario B. El 185/185 es evidencia **consolidada de dos corridas**, no una ejecución global ni un mutation score de todo el repositorio. El perfil `seguridad` es manual/opcional; el CI mantiene el perfil rápido |
+| Backups: `list-backups` vacío en `NEXUM_CORE_H08I` (0 on-demand en ese alcance; sin AWS Backup) y PITR activo 35 d; Q21 ratificada por `nexumpr` | Q20, Q21 | Q21: las dos correcciones literales (re-medir `PURGED` y política de backups/retención) están cumplidas; sigue PARTIAL conservador (aviso v3 sin revisión legal profesional; backups/logs históricos no purgados) |
+| Política de rotación ratificada **solo documentalmente** (sin la aceptación de cortes JWT) | Q6 | El calendario ya no es solo propuesta, pero no hay rotaciones ejecutadas salvo Redis, quedan retenidos 3 artefactos y las fechas de última rotación de JWT/cursor/push/FCM siguen sin evidencia: Q6 conservador sigue PARTIAL |
+| OIDC: claims reales (run 46917553813) y STS con credenciales temporales + lectura del ASG (run 46933194858), rol de solo lectura creado por plan/apply autorizado | Q31 | Sigue PARTIAL: autenticación acreditada, **ningún despliegue por CD**; `CD_HABILITADO=false` |
+| Drill Q34 (PR #214), ya contabilizado | Q34 | Sin cambio (PASS) |
+| Dependabot **habilitado** (`.github/dependabot.yml`: gomod, github-actions, pip, semanal) con 7 PR abiertos (#207-#213): #210, #212 y #213 con todos los checks en SUCCESS; #207, #208, #209 y #211 con checks en FAILURE (causa no diagnosada en este lote). Ninguno fusionado | Q1 (SCA) | Sin cambio de puntos. La afirmación antigua «sin Dependabot» queda corregida. Un PR abierto de actualización no equivale a una vulnerabilidad crítica; no hay alertas de seguridad consultadas en este lote (`NOT_RUN`) |
+
+**Resultado**
+
+| Escenario | Total | PASS · PARTIAL · FAIL | Qué lo sostiene |
+|---|---:|---|---|
+| **A. Conservadora (la que se sostiene)** | **84.57 / 100** | 25 · 8 · 1 | Sin cambios: ningún control conservador cambia de estado con la evidencia nueva. PARTIAL: Q3, Q6, Q19, Q20, Q21, Q24, Q28, Q31; FAIL: Q23 |
+| **B1. Criterio literal (Q3, Q6, Q19, Q20, Q28)** | **92.08 / 100** | 30 · 3 · 1 | A + 1.67 + 1.67 + 1.25 + 1.25 + 1.67. Depende de que el auditor acepte esos cinco criterios literales, igual que antes |
+| **B2. B1 + Q21 literal** | **93.33 / 100** | 31 · 2 · 1 | B1 + 1.25. Q21 es el único control cuyo estado literal cambia por la evidencia de este lote: re-medición de `PURGED` + política de retención ratificada. Depende de aceptar que el aviso v3 aprobado por el administrador cumple la parte legal |
+
+Q24 (el PASS exige Block, no activado), Q23 (dominio + ACM) y Q31 (sin CD ejecutado) no se cuentan en ningún escenario. **No se declara ≥ 90 de forma firme**: la distancia de A a 90 es 5.43 puntos y solo se cierra si el auditor acepta criterios literales que Claude no puede acreditar por sí mismo.
+
+**Límites de las pruebas nuevas (para no sobreinterpretar):** DynamoDB, Redis, SES y FCM son dobles en las suites de seguridad e integración; no se prueba persistencia real, aislamiento contra datos reales ni despliegue; `go test -race` no se pudo ejecutar localmente (sin cgo) y lo ejecuta el CI; los dos defectos corregidos (E049, E005) no están desplegados (producción sigue en v0.24.0). No hay cumplimiento PCI DSS, SOC 2, ISO 27001 ni equivalencia con banca regulada.
+
+**Matrices del lote:** `MATRIZ_PRUEBAS_E001_E075.md` (canónica), `MATRIZ_SEGURIDAD_ENDPOINTS.md`, `MATRIZ_INTEGRACION_ENDPOINTS.md`.
+
 ## Documentos que debe revisar OpenCode (rutas exactas)
 
 1. `sdd/_control/H09/MATRIZ_AUDITORIA_FINAL_H09.md` (este documento)
