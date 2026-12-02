@@ -1,0 +1,107 @@
+name: CD prueba OIDC (solo lectura)
+
+# Q31-E2 - prueba de AUTENTICACION OIDC de solo lectura. NO despliega, NO publica, NO modifica AWS.
+#
+# Aislamiento: usa un environment propio (`aws-oidc-prueba`, nexumpr como unico revisor, solo main) y un rol
+# de SOLO LECTURA independiente (`nexum-h08i-github-oidc-prueba-ro`). El rol de despliegue confia
+# exclusivamente en el subject del environment de despliegue, distinto del de esta prueba, por lo que este workflow no puede asumirlo.
+# Verifica los claims REALES del token (repositorio, IDs inmutables, environment, rama, workflow) antes de
+# asumir el rol, y la identidad STS efectiva (cuenta y rol exactos) despues. Aprobacion humana UNIPERSONAL
+# (nexumpr): no es separacion independiente de cuatro ojos.
+#
+# Una autenticacion exitosa demuestra conectividad e identidad; NO acredita CD completo.
+# Habilitacion: variable OIDC_PRUEBA_HABILITADA=true (independiente de CD_HABILITADO, que sigue en false).
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: "Escribir SI para ejecutar la prueba de autenticacion de solo lectura"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-oidc-prueba-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  oidc:
+    name: Prueba OIDC de solo lectura
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmar == 'SI' && vars.OIDC_PRUEBA_HABILITADA == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: aws-oidc-prueba
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CUENTA_AWS: "713797602090"
+      ROL_ESPERADO: nexum-h08i-github-oidc-prueba-ro
+      AWS_OIDC_PRUEBA_ROLE_ARN: ${{ vars.AWS_OIDC_PRUEBA_ROLE_ARN }}
+      ASG_NAME: ${{ vars.ASG_NAME }}
+    steps:
+      - name: Checkout del codigo operativo (commit de main desde el que se despacha)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Rol de prueba esperado (nunca el de despliegue)
+        run: |
+          test "$AWS_OIDC_PRUEBA_ROLE_ARN" = "arn:aws:iam::$CUENTA_AWS:role/$ROL_ESPERADO" || { echo "ROL_DE_PRUEBA_INESPERADO"; exit 1; }
+
+      - name: Verificar los claims reales del token OIDC antes de asumir el rol
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl --silent --show-error --fail -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value')
+          test -n "$TOKEN" && test "$TOKEN" != "null"
+          echo "::add-mask::$TOKEN"
+          printf '%s' "$TOKEN" | python3 herramientas/verificar_claims_oidc.py \
+            --environment aws-oidc-prueba --workflow cd-oidc-prueba.yml | tee claims.txt
+
+      - name: Autenticacion OIDC con credenciales temporales (sin claves permanentes)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_OIDC_PRUEBA_ROLE_ARN }}
+          role-session-name: oidc-prueba-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: us-east-2
+
+      - name: Comprobar la identidad AWS efectiva (cuenta y rol exactos)
+        run: |
+          aws sts get-caller-identity --output json > identidad.json
+          python3 herramientas/verificar_identidad_aws.py identidad.json \
+            --cuenta "$CUENTA_AWS" --rol "$ROL_ESPERADO" --prefijo-sesion oidc-prueba-
+
+      - name: Consulta de solo lectura autorizada (estado del ASG)
+        run: |
+          aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG_NAME" \
+            --query 'AutoScalingGroups[0].{min:MinSize,max:MaxSize,deseada:DesiredCapacity,instancias:length(Instances)}' \
+            --output json | tee asg-lectura.json
+
+      - name: Registrar evidencia sanitizada (sin token ni credenciales)
+        run: |
+          python3 - <<'PY'
+          import json
+          datos = {
+              "prueba": "OIDC solo lectura",
+              "claims": open("claims.txt", encoding="utf-8").read().splitlines()[0],
+              "asg": json.load(open("asg-lectura.json", encoding="utf-8")),
+              "credenciales_permanentes": False,
+              "estado": "AUTENTICACION_ACREDITADA_NO_ES_CD_COMPLETO",
+          }
+          with open("evidencia-oidc-prueba.json", "w", encoding="utf-8") as f:
+              json.dump(datos, f, indent=2, ensure_ascii=False)
+          print(json.dumps(datos, ensure_ascii=False))
+          PY
+
+      - name: Publicar evidencia
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: evidencia-oidc-prueba-${{ github.run_id }}
+          path: evidencia-oidc-prueba.json
+          retention-days: 30
+          if-no-files-found: error

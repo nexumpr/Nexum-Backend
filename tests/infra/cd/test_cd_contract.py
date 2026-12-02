@@ -291,3 +291,201 @@ class DocumentosDeCD(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+# --- Q31-E2 ---
+
+# --- Q31-E2 ---------------------------------------------------------------------------------
+OIDC_PRUEBA = RAIZ / ".github" / "workflows" / "cd-oidc-prueba.yml"
+ENTORNO_PROTEGIDO = RAIZ / "herramientas" / "verificar_entorno_protegido.py"
+
+
+class CodigoOperativoYArtefactoSeparados(unittest.TestCase):
+    """El codigo operativo sale de `github.sha` (main); el SHA del artefacto es un DATO."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.crudo = _leer(CD)
+        cls.texto = _sin_comentarios(cls.crudo)
+
+    def test_los_dos_jobs_toman_el_codigo_operativo_de_github_sha(self) -> None:
+        self.assertGreaterEqual(self.texto.count("ref: ${{ github.sha }}"), 2)
+
+    def test_el_sha_del_artefacto_solo_se_extrae_como_dato(self) -> None:
+        bloques = re.findall(r"(?s)uses: actions/checkout@\S+[^\n]*\n\s+with:\n(.*?)(?=\n\n|\n      - )", self.texto)
+        con_sha_artefacto = [b for b in bloques if "ref: ${{ inputs.sha }}" in b]
+        self.assertEqual(len(con_sha_artefacto), 1)
+        self.assertIn("path: fuente-artefacto", con_sha_artefacto[0])
+        self.assertIn("sparse-checkout: infra/systemd/nexum-backend.service", con_sha_artefacto[0])
+
+    def test_no_se_ejecuta_codigo_del_sha_del_artefacto(self) -> None:
+        for linea in self.texto.splitlines():
+            if "fuente-artefacto" in linea:
+                for prohibido in ("python3 fuente-artefacto", "bash fuente-artefacto", "source fuente-artefacto", "sh fuente-artefacto", "./fuente-artefacto"):
+                    self.assertNotIn(prohibido, linea, linea)
+
+    def test_el_sha_del_artefacto_pertenece_al_historial_de_main(self) -> None:
+        self.assertIn('git merge-base --is-ancestor "$IN_SHA" "$GITHUB_SHA"', self.texto)
+
+    def test_el_codigo_operativo_se_despacha_solo_desde_main(self) -> None:
+        self.assertIn("github.ref == 'refs/heads/main'", self.texto)
+        self.assertNotIn("pull_request", self.texto)
+        self.assertNotIn("schedule:", self.texto)
+        self.assertNotIn("push:", self.texto)
+
+
+class VerificacionesDeCadenaDeSuministro(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.texto = _sin_comentarios(_leer(CD))
+
+    def test_atestaciones_slsa_del_binario_y_del_sbom_con_origen_exacto(self) -> None:
+        self.assertIn("gh attestation verify", self.texto)
+        self.assertIn("artefacto/nexum-backend-linux-arm64", self.texto)
+        self.assertIn("artefacto/sbom/sbom.spdx.json", self.texto)
+        self.assertIn('--repo "$GITHUB_REPOSITORY"', self.texto)
+        self.assertIn('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/go-backend.yml"', self.texto)
+        self.assertIn('--source-digest "$IN_SHA"', self.texto)
+        self.assertIn("--source-ref refs/heads/main", self.texto)
+
+    def test_trazabilidad_del_sbom(self) -> None:
+        self.assertIn("sha256sum artefacto/sbom/sbom.spdx.json", self.texto)
+        self.assertIn("spdxVersion", self.texto)
+
+    def test_unidad_systemd_verificada_y_publicada_de_forma_inmutable(self) -> None:
+        self.assertIn("sha256_unidad:", self.texto)
+        self.assertIn('IN_DIGEST_UNIDAD', self.texto)
+        self.assertIn('"$(sha256sum "$UNIDAD" | cut -d\' \' -f1)" = "$IN_DIGEST_UNIDAD"', self.texto)
+        self.assertIn('releases/$IN_RELEASE_ID/nexum-backend.service', self.texto)
+        self.assertIn("--checksum-sha256", self.texto)
+        self.assertIn('--if-none-match "*"', self.texto)
+
+    def test_entorno_verificado_con_las_politicas_de_rama(self) -> None:
+        self.assertIn("deployment-branch-policies", self.texto)
+        self.assertIn("verificar_entorno_protegido.py entorno.json politicas-ramas.json", self.texto)
+
+    def test_el_verificador_del_entorno_exige_prevent_self_review_false_expreso(self) -> None:
+        codigo = _leer(ENTORNO_PROTEGIDO)
+        self.assertIn('bloque.get("prevent_self_review") is not False', codigo)
+        self.assertIn("PREVENT_SELF_REVIEW_DEBE_SER_FALSE", codigo)
+        self.assertIn("CAN_ADMINS_BYPASS_DEBE_SER_FALSE", codigo)
+        self.assertIn("REVISORES_NO_UNICOS", codigo)
+        self.assertIn("unipersonal", codigo)
+
+
+class PromocionGradualYRecuperacion(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.texto = _sin_comentarios(_leer(CD))
+
+    def test_refresh_con_proteccion_de_escala_checkpoints_y_saltar_coincidentes(self) -> None:
+        self.assertIn('"ScaleInProtectedInstances":"Refresh"', self.texto)
+        self.assertIn('"CheckpointPercentages":[50,100]', self.texto)
+        self.assertIn('"CheckpointDelay":120', self.texto)
+        self.assertIn('"SkipMatching":true', self.texto)
+        self.assertIn('"MinHealthyPercentage":100', self.texto)
+        self.assertIn('"MaxHealthyPercentage":150', self.texto)
+
+    def test_el_rollback_tambien_usa_proteccion_de_escala(self) -> None:
+        trozo = self.texto[self.texto.index("Rollback seguro"):]
+        self.assertIn('"ScaleInProtectedInstances":"Refresh"', trozo)
+        self.assertIn("--max-size 3", trozo)
+
+    def test_vigilancia_de_disponibilidad_con_parada_definida(self) -> None:
+        self.assertIn("sondear_api.py", self.texto)
+        self.assertIn('FALLOS_SEGUIDOS" -ge 2', self.texto)
+        self.assertIn("DISPONIBILIDAD_DEGRADADA", self.texto)
+        self.assertIn("--intentos 10 --intervalo 3 --max-fallos 0", self.texto)
+
+    def test_no_basta_un_unico_http_200(self) -> None:
+        self.assertIn("health/live", self.texto)
+        self.assertIn("health/ready", self.texto)
+        self.assertGreaterEqual(self.texto.count("sondear_api.py"), 2)
+
+    def test_credenciales_renovadas_para_la_recuperacion(self) -> None:
+        trozo = self.texto[self.texto.index("Renovar credenciales temporales"):self.texto.index("Rollback seguro")]
+        self.assertIn("if: failure()", trozo)
+        self.assertIn("configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd", trozo)
+        self.assertIn("role-duration-seconds: 3600", trozo)
+
+    def test_exclusion_mutua_con_la_promocion_asistida_y_capacidad(self) -> None:
+        self.assertIn("PROMOCION_ASISTIDA_ACTIVA", self.texto)
+        self.assertIn("PROMOCION_ASISTIDA_EN_CURSO", self.texto)
+        self.assertIn("REFRESH_ACTIVO_EN_CURSO", self.texto)
+        self.assertIn("InProgress", self.texto)
+        self.assertIn('test "$AZS" -eq 2', self.texto)
+        self.assertIn("cancel-in-progress: false", self.texto)
+
+    def test_identidad_aws_efectiva_exacta(self) -> None:
+        self.assertIn("aws sts get-caller-identity", self.texto)
+        self.assertIn("verificar_identidad_aws.py", self.texto)
+        self.assertIn("ROL_ESPERADO: nexum-h08i-github-cd-deploy", self.texto)
+        self.assertIn('CUENTA_AWS: "713797602090"', self.texto)
+
+    def test_reconciliacion_obligatoria_tras_el_despliegue(self) -> None:
+        self.assertIn("RECONCILIACION_IAC_PENDIENTE", self.texto)
+        self.assertIn("reconciliacion_iac_pendiente", self.texto)
+        self.assertIn("asg_launch_template_version", self.texto)
+
+    def test_id_token_solo_en_el_job_de_despliegue(self) -> None:
+        preflight = self.texto[self.texto.index("  preflight:"):self.texto.index("  despliegue:")]
+        self.assertNotIn("id-token", preflight)
+        self.assertEqual(self.texto.count("id-token: write"), 1)
+
+
+class PruebaOidcDeSoloLectura(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.crudo = _leer(OIDC_PRUEBA)
+        cls.texto = _sin_comentarios(cls.crudo)
+
+    def test_solo_workflow_dispatch_en_main_con_confirmacion_y_variable_propia(self) -> None:
+        self.assertIn("workflow_dispatch:", self.texto)
+        for prohibido in ("pull_request", "push:", "schedule:", "workflow_run", "repository_dispatch"):
+            self.assertNotIn(prohibido, self.texto, prohibido)
+        self.assertIn("github.ref == 'refs/heads/main'", self.texto)
+        self.assertIn("inputs.confirmar == 'SI'", self.texto)
+        self.assertIn("vars.OIDC_PRUEBA_HABILITADA == 'true'", self.texto)
+        self.assertNotIn("CD_HABILITADO", self.texto)
+
+    def test_environment_y_rol_aislados_del_despliegue(self) -> None:
+        self.assertIn("environment: aws-oidc-prueba", self.texto)
+        self.assertNotIn("aws-deploy", self.texto)
+        self.assertNotIn("AWS_DEPLOY_ROLE_ARN", self.texto)
+        self.assertIn("role-to-assume: ${{ vars.AWS_OIDC_PRUEBA_ROLE_ARN }}", self.texto)
+        self.assertIn("ROL_ESPERADO: nexum-h08i-github-oidc-prueba-ro", self.texto)
+        self.assertNotIn("cd-deploy", self.texto)
+
+    def test_id_token_solo_en_el_job_y_permisos_minimos(self) -> None:
+        cabeza = self.texto.split("jobs:", 1)[0]
+        self.assertNotIn("id-token", cabeza)
+        self.assertIn("contents: read", cabeza)
+        self.assertEqual(self.texto.count("id-token: write"), 1)
+        self.assertNotIn("contents: write", self.texto)
+
+    def test_claims_reales_antes_de_asumir_el_rol_y_sin_exponer_el_token(self) -> None:
+        self.assertLess(self.texto.index("verificar_claims_oidc.py"), self.texto.index("configure-aws-credentials"))
+        self.assertIn("::add-mask::", self.texto)
+        self.assertIn("audience=sts.amazonaws.com", self.texto)
+        self.assertIn("--environment aws-oidc-prueba", self.texto)
+        self.assertNotIn("echo \"$TOKEN\"", self.texto)
+
+    def test_solo_lectura_sin_operaciones_de_escritura(self) -> None:
+        for prohibido in (
+            "put-object", "update-auto-scaling", "start-instance-refresh", "create-", "delete-", "terraform",
+            "put-", "attach-", "run-instances", "terminate", "set-desired", "register-targets", "deregister-targets",
+        ):
+            self.assertNotIn(prohibido, self.texto, prohibido)
+        self.assertIn("describe-auto-scaling-groups", self.texto)
+
+    def test_identidad_y_evidencia_sin_credenciales(self) -> None:
+        self.assertIn("verificar_identidad_aws.py", self.texto)
+        self.assertIn('"credenciales_permanentes": False', self.texto)
+        for prohibido in ("AWS_ACCESS_KEY", "AWS_SECRET", "secrets."):
+            self.assertNotIn(prohibido, self.texto, prohibido)
+
+    def test_acciones_fijadas_y_codigo_operativo_de_main(self) -> None:
+        usos = re.findall(r"(?m)^\s+uses:\s*(\S+)", self.texto)
+        self.assertGreaterEqual(len(usos), 3)
+        for uso in usos:
+            self.assertRegex(uso, r"^[\w./-]+@[0-9a-f]{40}$", uso)
+        self.assertIn("ref: ${{ github.sha }}", self.texto)
+        self.assertIn("cancel-in-progress: false", self.texto)

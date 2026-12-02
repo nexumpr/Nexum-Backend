@@ -186,6 +186,26 @@ class GitHubOIDC(unittest.TestCase):
                 self.assertNotIn("AWS_ACCESS_KEY_ID", text)
                 self.assertNotIn("AWS_SECRET_ACCESS_KEY", text)
                 continue
+            if workflow.name == "cd-oidc-prueba.yml":
+                # Q31-E2: prueba de autenticacion OIDC de SOLO LECTURA, manual, en un
+                # environment propio y con un rol de lectura independiente del de
+                # despliegue. Sin disparadores de PR/push, sin claves estaticas y sin
+                # acceso al environment ni al rol de despliegue.
+                self.assertIn("workflow_dispatch:", text)
+                self.assertIn("environment: aws-oidc-prueba", text)
+                self.assertIn("id-token: write", text)
+                for prohibido in (
+                    "pull_request",
+                    "push:",
+                    "schedule:",
+                    "AWS_ACCESS_KEY_ID",
+                    "AWS_SECRET_ACCESS_KEY",
+                    "aws-deploy",
+                    "AWS_DEPLOY_ROLE_ARN",
+                    "secrets.",
+                ):
+                    self.assertNotIn(prohibido, text, prohibido)
+                continue
             if workflow.name == "go-backend.yml":
                 # H09-DAST: `id-token` de GitHub para atestaciones SLSA. No es
                 # OIDC de AWS ni sustituye al SCP que bloquea el despliegue:

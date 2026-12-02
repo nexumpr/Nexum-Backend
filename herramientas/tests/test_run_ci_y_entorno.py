@@ -72,37 +72,119 @@ class RunCI(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
 
 
+def _entorno_valido(**cambios) -> dict:
+    datos = {
+        "name": "aws-deploy",
+        "can_admins_bypass": False,
+        "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+        "protection_rules": [
+            {
+                "type": "required_reviewers",
+                "prevent_self_review": False,
+                "reviewers": [{"type": "User", "reviewer": {"login": "nexumpr", "id": 349666511}}],
+            },
+            {"type": "branch_policy"},
+        ],
+    }
+    datos.update(cambios)
+    return datos
+
+
+def _politicas_validas(pares=(("main", "branch"),)) -> dict:
+    lista = [{"name": nombre, "type": tipo} for nombre, tipo in pares]
+    return {"total_count": len(lista), "branch_policies": lista}
+
+
 class EntornoProtegido(unittest.TestCase):
-    def _run(self, datos: dict) -> subprocess.CompletedProcess:
+    """Gobierno unipersonal del propietario: revisor unico nexumpr, sin bloquear self-review, solo main."""
+
+    def _run(self, datos: dict, politicas: dict | None = None) -> subprocess.CompletedProcess:
+        politicas = _politicas_validas() if politicas is None else politicas
         return subprocess.run(
-            [sys.executable, str(ENTORNO), str(_json(datos))],
+            [sys.executable, str(ENTORNO), str(_json(datos)), str(_json(politicas))],
             capture_output=True, text=True, timeout=60,
         )
 
-    def test_con_revisores_pasa(self) -> None:
-        datos = {
-            "name": "aws-deploy",
-            "protection_rules": [
-                {"type": "required_reviewers", "reviewers": [{"type": "User", "reviewer": {"login": "responsable"}}]}
-            ],
-        }
-        r = self._run(datos)
+    def _rechaza(self, codigo: str, datos: dict, politicas: dict | None = None) -> None:
+        r = self._run(datos, politicas)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(codigo, r.stdout)
+
+    def test_configuracion_exacta_pasa(self) -> None:
+        r = self._run(_entorno_valido())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("unipersonal", r.stdout)
 
     def test_sin_revisores_falla(self) -> None:
-        r = self._run({"name": "aws-deploy", "protection_rules": []})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("SIN_REVISORES_OBLIGATORIOS", r.stdout)
+        self._rechaza("SIN_REVISORES_OBLIGATORIOS", _entorno_valido(protection_rules=[]))
 
     def test_revisores_vacios_falla(self) -> None:
-        r = self._run({"name": "aws-deploy", "protection_rules": [{"type": "required_reviewers", "reviewers": []}]})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("SIN_REVISORES_OBLIGATORIOS", r.stdout)
+        regla = {"type": "required_reviewers", "prevent_self_review": False, "reviewers": []}
+        self._rechaza("SIN_REVISORES_OBLIGATORIOS", _entorno_valido(protection_rules=[regla]))
 
     def test_entorno_distinto_falla(self) -> None:
-        r = self._run({"name": "produccion", "protection_rules": [{"type": "required_reviewers", "reviewers": [{"x": 1}]}]})
+        self._rechaza("ENTORNO_DISTINTO", _entorno_valido(name="produccion"))
+
+    def test_prevent_self_review_true_falla(self) -> None:
+        datos = _entorno_valido()
+        datos["protection_rules"][0]["prevent_self_review"] = True
+        self._rechaza("PREVENT_SELF_REVIEW_DEBE_SER_FALSE", datos)
+
+    def test_prevent_self_review_ausente_falla(self) -> None:
+        datos = _entorno_valido()
+        del datos["protection_rules"][0]["prevent_self_review"]
+        self._rechaza("PREVENT_SELF_REVIEW_DEBE_SER_FALSE", datos)
+
+    def test_segundo_revisor_obligatorio_falla(self) -> None:
+        datos = _entorno_valido()
+        datos["protection_rules"][0]["reviewers"].append({"type": "User", "reviewer": {"login": "tercero", "id": 1}})
+        self._rechaza("REVISORES_NO_UNICOS", datos)
+
+    def test_revisor_que_no_es_el_propietario_falla(self) -> None:
+        datos = _entorno_valido()
+        datos["protection_rules"][0]["reviewers"] = [{"type": "User", "reviewer": {"login": "tercero", "id": 1}}]
+        self._rechaza("REVISOR_NO_ES_EL_PROPIETARIO", datos)
+
+    def test_revisor_con_id_distinto_falla(self) -> None:
+        datos = _entorno_valido()
+        datos["protection_rules"][0]["reviewers"][0]["reviewer"]["id"] = 999
+        self._rechaza("REVISOR_NO_ES_EL_PROPIETARIO", datos)
+
+    def test_admins_con_bypass_falla(self) -> None:
+        self._rechaza("CAN_ADMINS_BYPASS_DEBE_SER_FALSE", _entorno_valido(can_admins_bypass=True))
+
+    def test_bypass_ausente_falla(self) -> None:
+        datos = _entorno_valido()
+        del datos["can_admins_bypass"]
+        self._rechaza("CAN_ADMINS_BYPASS_DEBE_SER_FALSE", datos)
+
+    def test_politica_de_ramas_no_personalizada_falla(self) -> None:
+        datos = _entorno_valido(deployment_branch_policy={"protected_branches": True, "custom_branch_policies": False})
+        r = self._run(datos)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("ENTORNO_DISTINTO", r.stdout)
+        self.assertIn("POLITICA_RAMAS_NO_PERSONALIZADA", r.stdout)
+        self.assertIn("PROTECTED_BRANCHES_DEBE_SER_FALSE", r.stdout)
+
+    def test_otra_rama_autorizada_falla(self) -> None:
+        self._rechaza(
+            "RAMAS_AUTORIZADAS_DISTINTAS_DE_MAIN", _entorno_valido(),
+            _politicas_validas((("main", "branch"), ("dev", "branch"))),
+        )
+
+    def test_politica_de_tag_falla(self) -> None:
+        r = self._run(_entorno_valido(), _politicas_validas((("main", "tag"),)))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("POLITICA_DE_TAG_NO_PERMITIDA", r.stdout)
+
+    def test_sin_politicas_de_ramas_falla(self) -> None:
+        self._rechaza("RAMAS_AUTORIZADAS_DISTINTAS_DE_MAIN", _entorno_valido(), _politicas_validas(()))
+
+    def test_politicas_ilegibles_fallan(self) -> None:
+        self._rechaza("POLITICAS_DE_RAMAS_ILEGIBLES", _entorno_valido(), {"sin": "lista"})
+
+    def test_aviso_de_uso_con_un_solo_argumento(self) -> None:
+        r = subprocess.run([sys.executable, str(ENTORNO), str(_json(_entorno_valido()))], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
 
 
 if __name__ == "__main__":

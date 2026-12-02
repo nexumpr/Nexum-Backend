@@ -44,7 +44,7 @@ El CI de `go-backend.yml` ejecuta doce jobs más `validar`: formato/vet/build/pr
 - WAF asociado con reglas en `Count` (sin Block) y logging activo; ventana de observación de 24–72 h en curso.
 - Redis de un nodo sin Multi-AZ ni failover (HA pospuesto); es un punto único de fallo declarado.
 - Cifrado con claves administradas por AWS (sin CMK propia): aceptación formal ratificada, `sdd/_control/H09/ACEPTACION_RIESGO_Q19_H09.md`.
-- Sin environment `aws-deploy` ni OIDC (bloqueado por SCP) y sin CD ejecutado; el despliegue es asistido y requiere Gate por SHA de plan.
+- CD opcional (Q31): proveedor OIDC y environment `aws-deploy` (revisor único `nexumpr`, solo `main`) creados el 2026-12-02; `CD_HABILITADO=false`, sin rol de despliegue y sin ejecución. La aprobación es unipersonal (no cuatro ojos). El despliegue vigente es asistido y requiere Gate por SHA de plan.
 - Releases con la convención `vX.Y.Z+<sha12>`; tags y GitHub Releases publicados hasta `v0.24.0+2736ad7c91ad` (binario, unidad systemd, SHA-256 y SBOM).
 - Sin pentest externo; el DAST (ZAP) corre sobre un harness loopback, no sobre producción.
 
