@@ -5,7 +5,7 @@
 | Documento | `sdd/_control/H09/POLITICA_RETENCION_Q21.md` |
 | Fecha de redacción | 2026-12-01 |
 | Alcance | Retención y eliminación de datos personales y de evidencias del Backend Nexum (`NEXUM_CORE_H08I`, CloudWatch Logs, S3, custodia local) |
-| Estado | **PROPUESTA DOCUMENTAL — pendiente de ratificación del administrador.** No concede PASS a Q21. |
+| Estado | **RATIFICADA por nexumpr el 2026-12-02** como política operativa, aceptando expresamente el residuo por TTL de los ítems históricos sin puntero (sin backfill). Los plazos marcados `PROPUESTA` de revisión periódica quedan ratificados con ella. **No concede PASS a Q21**: siguen pendientes los puntos de la sección 8 (backups on-demand, revisión legal del aviso v3, reconciliación real tras restauración). |
 | Naturaleza | Consolida **solo evidencia ya existente** en el repositorio (`sdd/_control/H08`, `sdd/_control/H09`) y en la memoria del proyecto. No modifica retenciones AWS, avisos, backups ni datos; no re-ejecuta E014. |
 
 > **Lo que este documento NO es.** No es una certificación legal ni una revisión jurídica: el aviso de

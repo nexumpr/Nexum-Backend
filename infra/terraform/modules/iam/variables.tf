@@ -142,9 +142,24 @@ variable "enable_apply_oidc_role" {
 }
 
 variable "enable_oidc_prueba_ro_role" {
-  description = "Instancia el rol OIDC de prueba de solo lectura (Q31-E3) y su politica de una accion; exige github_oidc_provider_arn"
+  description = "Instancia el rol OIDC de prueba de solo lectura (Q31-E3) y su politica de una accion; exige oidc_prueba_provider_arn"
   type        = bool
   default     = false
+}
+
+variable "oidc_prueba_provider_arn" {
+  description = <<-EOT
+    ARN del proveedor OIDC de GitHub existente, SOLO para el rol OIDC de prueba de solo lectura. Es independiente de
+    github_oidc_provider_arn a proposito: informar este ARN no activa los roles OIDC heredados (plan, apply, validacion CI)
+    ni cambia iam_preconditions. Vacio = el rol de prueba no puede instanciarse.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.oidc_prueba_provider_arn == "" || can(regex("^arn:aws:iam::[0-9]{12}:oidc-provider/token\\.actions\\.githubusercontent\\.com$", var.oidc_prueba_provider_arn))
+    error_message = "oidc_prueba_provider_arn debe ser el ARN del proveedor token.actions.githubusercontent.com o vacio."
+  }
 }
 
 variable "apply_environment_protected" {
