@@ -60,9 +60,8 @@ type peticionDynamo struct {
 
 // grabadorDynamo registra todo lo que emiten los adaptadores reales.
 type grabadorDynamo struct {
-	mu          sync.Mutex
-	peticiones  []peticionDynamo
-	escrituraOK atomic.Int64 // escrituras que el stub aceptó (debe ser 0)
+	mu         sync.Mutex
+	peticiones []peticionDynamo
 }
 
 func (g *grabadorDynamo) registrar(op, cuerpo string) {
