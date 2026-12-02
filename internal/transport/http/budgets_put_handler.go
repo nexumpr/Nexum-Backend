@@ -48,9 +48,11 @@ func (h *BudgetsReplaceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 }
 
 type budgetsReplaceRequest struct {
-	Period   string                  `json:"period"`
-	Currency string                  `json:"currency"`
-	Budgets  []appBudget.BudgetInput `json:"budgets"`
+	Period   string `json:"period"`
+	Currency string `json:"currency"`
+	// Puntero: distingue `budgets` ausente (requerido por el contrato, 400) de `[]` explícito
+	// (legítimo, minItems 0). Sin esto, la ausencia equivaldría a un reemplazo destructivo.
+	Budgets *[]appBudget.BudgetInput `json:"budgets"`
 }
 
 func (h *BudgetsReplaceHandler) serve(w http.ResponseWriter, r *http.Request) {
@@ -64,12 +66,16 @@ func (h *BudgetsReplaceHandler) serve(w http.ResponseWriter, r *http.Request) {
 		writeRegisterError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "solicitud no completada", nil)
 		return
 	}
+	if peticion.Budgets == nil {
+		writeRegisterError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "solicitud no completada", []httputil.ErrorDetail{{Field: "budgets", Reason: "required"}})
+		return
+	}
 	pagina, err := h.service.Replace(r.Context(), appBudget.ReplaceCommand{
 		UserID:   userID,
 		IfMatch:  r.Header.Get("If-Match"),
 		Period:   peticion.Period,
 		Currency: peticion.Currency,
-		Budgets:  peticion.Budgets,
+		Budgets:  *peticion.Budgets,
 	})
 	if err != nil {
 		writeBudgetsReplaceError(w, r, h.logger, err)

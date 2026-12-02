@@ -22,14 +22,6 @@ var validacionPosteriorALaCarga = map[string]string{
 	"E066/fecha_texto_dueAt": "valida tras la carga",
 }
 
-// hallazgosAbiertos: vulnerabilidades o defectos reales que estas pruebas revelaron. Se excluyen de
-// la suite verde SIN cambiar la expectativa correcta; su reproducción exacta, propuesta mínima de
-// corrección y severidad figuran en sdd/_control/H09/MATRIZ_SEGURIDAD_ENDPOINTS.md y se ejecutan
-// con NEXUM_SEGURIDAD_HALLAZGOS=1 (TestHallazgosAbiertosReproduccion).
-var hallazgosAbiertos = map[string]string{
-	"E049/falta_budgets": "H-02: `budgets` requerido se acepta ausente y se trata como lista vacía (reemplazo destructivo)",
-}
-
 func esRechazoDeValidacion(codigo int, err string) bool {
 	return (codigo == http.StatusBadRequest && err == "INVALID_REQUEST") ||
 		(codigo == http.StatusUnprocessableEntity && err == "BUSINESS_RULE_VIOLATION")
@@ -71,9 +63,6 @@ func TestSeguridadEntradasCuerpoPorEndpoint(t *testing.T) {
 			{"content_type_text_plain", sp.cuerpo, "text/plain"},
 		}
 		for _, c := range estrictos {
-			if c.nombre == "content_type_text_plain" && o.ID == "E005" {
-				continue // HALLAZGO H-01: E005 no exige Content-Type JSON; ver MATRIZ_SEGURIDAD_ENDPOINTS.md
-			}
 			t.Run(o.ID+"/"+c.nombre, func(t *testing.T) {
 				codigo, err, _ := enviar(c.cuerpo, c.ctype)
 				if codigo != http.StatusBadRequest || err != "INVALID_REQUEST" {
@@ -102,9 +91,6 @@ func TestSeguridadEntradasCuerpoPorEndpoint(t *testing.T) {
 		for _, m := range generarMutaciones(sp) {
 			if _, na := validacionPosteriorALaCarga[o.ID+"/"+m.nombre]; na {
 				continue
-			}
-			if _, abierto := hallazgosAbiertos[o.ID+"/"+m.nombre]; abierto {
-				continue // la expectativa correcta NO se relaja: se reproduce en TestHallazgosAbiertosReproduccion
 			}
 			t.Run(o.ID+"/"+m.nombre, func(t *testing.T) {
 				codigo, err, _ := enviar(m.cuerpo, "application/json")

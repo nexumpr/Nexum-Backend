@@ -56,6 +56,11 @@ func (h *PasswordForgotHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if !hasJSONContentType(r) {
+		writeResetError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Solicitud no completada.", nil)
+		return
+	}
+
 	cuerpo, err := io.ReadAll(http.MaxBytesReader(w, r.Body, passwordForgotMaxRequestBodyBytes))
 	if err != nil {
 		// 413 declarado por el contrato: el cuerpo supera el limite o no se puede leer.

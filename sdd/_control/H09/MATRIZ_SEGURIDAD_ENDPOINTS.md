@@ -16,19 +16,19 @@ Fecha: 2026-12-02. Rama `fix/h09-final-seguridad` (base `origin/main` a9d75c1). 
 | Medida | Valor |
 |---|---|
 | Operaciones en OpenAPI (IDs únicos E001-E075, verificado) | 75 (62 Bearer + 13 públicas) |
-| Subpruebas nuevas ejecutadas / PASS / FAIL | 2031 / 2031 / 0 (+13 pruebas de nivel superior PASS) |
+| Subpruebas nuevas ejecutadas / PASS / FAIL | 2033 / 2033 / 0 (+13 pruebas de nivel superior PASS) |
 | Subpruebas previas de la matriz transversal re-ejecutadas (cmd/server `TestMatriz*`) | 956 PASS / 0 FAIL |
-| Reproducción de hallazgos (`TestHallazgosAbiertosReproduccion`) | NOT_RUN (guardada con `NEXUM_SEGURIDAD_HALLAZGOS=1`; no cuenta como evidencia) |
+| Hallazgos H-01/H-02 | corregidos (Gate autorizado 2026-12-02, no desplegados); sus casos son ahora pruebas normales PASS, sin t.Skip |
 | N/A explícitos con motivo (no cuentan como ejecutados) | ver sección N/A |
 | `-race` | NOT_RUN: el toolchain local no tiene cgo (`go: -race requires cgo`) |
-| **SEGURIDAD_ENDPOINTS_ACREDITADOS** | **73/75** (faltan E005 por H-01 y E049 por H-02) |
+| **SEGURIDAD_ENDPOINTS_ACREDITADOS** | **75/75** |
 
-## Hallazgos reales (no se relajó ninguna expectativa)
+## Hallazgos reales (corregidos con Gate autorizado 2026-12-02, NO desplegados; no se relajó ninguna expectativa)
 
-| ID | Endpoint | Severidad | Reproducción exacta | Corrección mínima propuesta |
+| ID | Endpoint | Severidad | Reproducción original | Corrección aplicada |
 |---|---|---|---|---|
-| H-01 | E005 `POST /auth/password/forgot` (público) | Baja | `POST` con cuerpo JSON válido y `Content-Type: text/plain` (o sin Content-Type) se procesa (obtiene el flujo de negocio; en el arnés 500 por el stub) en vez de 400. Todos los demás endpoints con cuerpo rechazan `text/plain` con 400. Una petición cross-origin "simple" (text/plain) podría disparar correos de recuperación (acotado por cuota de correo/IP). Reproducir: `NEXUM_SEGURIDAD_HALLAZGOS=1 go test -count=1 -run TestHallazgosAbiertosReproduccion/H-01 ./cmd/server/` | En `password_forgot_handler.go` exigir `hasJSONContentType(r)` antes de leer el cuerpo (mismo helper que E002/E011), 400 `INVALID_REQUEST`. |
-| H-02 | E049 `PUT /budgets` | Media (integridad) | Cuerpo `{"period":"2026-11","currency":"MXN"}` (sin `budgets`, requerido por OpenAPI) con `If-Match` válido no es rechazado: llega a la comparación de versión (412 en el arnés) y, con versión correcta, equivale a `budgets:[]` (reemplazo destructivo de todos los presupuestos del periodo). `[]` explícito sí es legítimo (`minItems:0`). Reproducir: `... -run TestHallazgosAbiertosReproduccion/H-02 ./cmd/server/` | En `budgets_put_handler.go` declarar `Budgets *[]appBudget.BudgetInput` (o `json.RawMessage`) y devolver 400/422 si es nil, antes del servicio. |
+| H-01 | E005 `POST /auth/password/forgot` (público) | Baja | `POST` con cuerpo JSON válido y `Content-Type: text/plain` (o sin Content-Type) se procesa (obtiene el flujo de negocio; en el arnés 500 por el stub) en vez de 400. Todos los demás endpoints con cuerpo rechazan `text/plain` con 400. Una petición cross-origin "simple" (text/plain) podría disparar correos de recuperación (acotado por cuota de correo/IP). Acreditado ahora por `TestSeguridadEntradasCuerpoPorEndpoint/E005/content_type_text_plain`. | CORREGIDO: `password_forgot_handler.go` exige `hasJSONContentType(r)` antes de leer el cuerpo (400 `INVALID_REQUEST`). |
+| H-02 | E049 `PUT /budgets` | Media (integridad) | Cuerpo `{"period":"2026-11","currency":"MXN"}` (sin `budgets`, requerido por OpenAPI) con `If-Match` válido no es rechazado: llega a la comparación de versión (412 en el arnés) y, con versión correcta, equivale a `budgets:[]` (reemplazo destructivo de todos los presupuestos del periodo). `[]` explícito sí es legítimo (`minItems:0`). Acreditado ahora por `TestSeguridadEntradasCuerpoPorEndpoint/E049/falta_budgets`. | CORREGIDO: `budgets_put_handler.go` usa `Budgets *[]appBudget.BudgetInput` y responde 400 `INVALID_REQUEST` (field budgets) si es nil; `[]` explícito sigue válido. |
 
 ### Observaciones (no vulnerabilidades; sin cambio de expectativa)
 
@@ -74,7 +74,7 @@ Columna "Controles nuevos": familia y número de subpruebas PASS (`AUT`/`AUTm` a
 | E002 | POST `/auth/login` | público | sesión nueva del titular | cuerpo | tests/unit/transport/login_v602_test.go | LIM 1, CUE 27, INV 1, PUB 5, TRV 4 | - | ACREDITADO |
 | E003 | POST `/auth/refresh` | público | cadena de refresh del titular | cuerpo | tests/unit/transport/refresh_handler_test.go | LIM 1, CUE 16, INV 1, PUB 5, TRV 4 | - | ACREDITADO |
 | E004 | POST `/auth/logout` | Bearer | sesión propia | ninguna | tests/unit/transport/logout_v602_test.go; tests/security/adversarial_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
-| E005 | POST `/auth/password/forgot` | público | cuenta por correo (outbox de recuperación) | cuerpo | tests/unit/transport/password_forgot_error_test.go; fintech_security_test.go (TestFintechE005*) | LIM 1, CUE 14, INV 1, PUB 3, TRV 4 | H-01 abierto: acepta Content-Type text/plain (caso excluido de la suite verde; reproducción NOT_RUN/gated). N/A: XFF múltiple (degrada la cuota por IP por diseño); enumeración de cuentas con datos reales (cubierta por TestFintechE005SinEnumeracionDeCuentas). | HALLAZGO ABIERTO |
+| E005 | POST `/auth/password/forgot` | público | cuenta por correo (outbox de recuperación) | cuerpo | tests/unit/transport/password_forgot_error_test.go; fintech_security_test.go (TestFintechE005*) | LIM 1, CUE 15, INV 1, PUB 3, TRV 4 | H-01 corregido (Gate 2026-12-02, no desplegado). N/A: XFF múltiple (degrada la cuota por IP por diseño); enumeración de cuentas con datos reales (cubierta por TestFintechE005SinEnumeracionDeCuentas). | ACREDITADO (hallazgo corregido, no desplegado) |
 | E006 | POST `/auth/password/reset` | público | token de un solo uso + perfil | cuerpo | tests/unit/transport/password_reset_confirm_test.go | LIM 1, CUE 17, INV 1, PUB 5, TRV 4 | - | ACREDITADO |
 | E007 | POST `/auth/password/change` | Bearer | perfil/hash del titular | cuerpo | tests/unit/transport/password_change_test.go | AUTm 12, MEN 4, LIM 1, AUT 14, CUE 16, JWT 2, INV 1, TRV 4 | Fail-closed 503 en la matriz transversal (sin Redis); aquí 401 real con cuota doble. | ACREDITADO |
 | E008 | GET `/auth/sessions` | Bearer | sesiones del titular | query: limit,cursor | tests/unit/transport/sessions_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, QRY 11, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
@@ -118,7 +118,7 @@ Columna "Controles nuevos": familia y número de subpruebas PASS (`AUT`/`AUTm` a
 | E046 | GET `/goal-contributions/{contributionId}` | Bearer | aportación {id} | id en ruta | tests/unit/transport/contributions_get_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, IDOR 2, RUT 7, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
 | E047 | POST `/goal-contributions/{contributionId}/reverse` | Bearer | aportación {id} | cuerpo; id en ruta; Idempotency-Key | tests/unit/transport/contributions_reverse_test.go | AUTm 12, MEN 4, LIM 1, AUT 8, IDOR 2, CUE 14, RUT 7, PRE 3, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
 | E048 | GET `/budgets` | Bearer | presupuestos | query: limit,cursor,period | tests/unit/transport/budgets_list_test.go; fintech_security_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, QRY 15, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
-| E049 | PUT `/budgets` | Bearer | presupuestos | cuerpo; If-Match | tests/unit/transport/budgets_replace_test.go; fintech_security_test.go (TestFintechE049*) | AUTm 12, MEN 4, LIM 1, AUT 8, CUE 17, PRE 5, JWT 2, INV 1, TRV 4 | H-02 abierto: acepta cuerpo sin `budgets` requerido y lo trata como lista vacía (caso falta_budgets excluido; reproducción gated). | HALLAZGO ABIERTO |
+| E049 | PUT `/budgets` | Bearer | presupuestos | cuerpo; If-Match | tests/unit/transport/budgets_replace_test.go; fintech_security_test.go (TestFintechE049*) | AUTm 12, MEN 4, LIM 1, AUT 8, CUE 18, PRE 5, JWT 2, INV 1, TRV 4 | H-02 corregido (Gate 2026-12-02, no desplegado). | ACREDITADO (hallazgo corregido, no desplegado) |
 | E050 | GET `/budgets/usage` | Bearer | presupuestos+movimientos | query: period | tests/unit/transport/budget_usage_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, QRY 5, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
 | E051 | GET `/dashboard` | Bearer | resumen+metas+movimientos | query: period | tests/unit/transport/dashboard_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, QRY 5, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
 | E052 | GET `/analytics/insights` | Bearer | movimientos (analítica) | query: period | tests/unit/transport/analytics_insights_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, QRY 5, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
@@ -146,7 +146,7 @@ Columna "Controles nuevos": familia y número de subpruebas PASS (`AUT`/`AUTm` a
 | E074 | GET `/demo/bootstrap` | Bearer | sandbox estático (sin datos del titular) | ninguna | internal/transport/http/demo_bootstrap_handler_test.go | AUTm 12, MEN 1, LIM 1, AUT 8, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
 | E075 | POST `/voice/parse` | Bearer | ninguno (sin persistencia) | cuerpo | internal/transport/http/voice_parse_handler_test.go | AUTm 12, MEN 4, LIM 1, AUT 8, CUE 17, JWT 2, INV 1, TRV 4 | - | ACREDITADO |
 
-SEGURIDAD_ENDPOINTS_ACREDITADOS=73/75
+SEGURIDAD_ENDPOINTS_ACREDITADOS=75/75
 
 ## Comandos y resultados (2026-12-02)
 
@@ -155,7 +155,6 @@ Sin Docker/WSL/AWS/red. Desde `.worktrees/h09-final-seguridad`:
 - `gofmt -l cmd/server tests/security` -> sin salida.
 - `go vet ./cmd/... ./tests/security/...` -> sin salida (OK).
 - `go test -count=1 ./cmd/server/` -> ok.
-- `go test -count=1 -v -run TestSeguridad ./cmd/server/` -> 2031 subpruebas PASS, 0 FAIL, 13 pruebas PASS.
-- `go test -count=1 ./tests/security/...` -> ok.
+- `go test -count=1 -v -run TestSeguridad ./cmd/server/` -> 2033 subpruebas PASS, 0 FAIL, 13 pruebas PASS.
 - `go test -race ...` -> NOT_RUN (cgo no disponible).
-- `NEXUM_SEGURIDAD_HALLAZGOS=1 go test -count=1 -run TestHallazgosAbiertosReproduccion ./cmd/server/` -> FAIL esperado (reproduce H-01 y H-02); sin la variable, NOT_RUN.
+- `go test -count=1 ./cmd/... ./tests/unit/transport/... ./tests/security/... ./internal/transport/...` -> ok (sin ajustes a pruebas previas: ninguna codificaba el comportamiento defectuoso).
