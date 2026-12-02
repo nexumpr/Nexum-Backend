@@ -2716,3 +2716,8 @@ El CI de secretos escanea todas las ramas remotas (~660 commits): una rama remot
 activa (6 logins fallidos sinteticos con XFF falso: 5 x 401 y el 6.o 429), el limite por IP se aplico a la IP real. Q19: aceptacion
 formal del riesgo residual ratificada (sin CMK). Proyeccion no oficial: 82.90 conservadora (24 PASS / 9 PARTIAL / 1 FAIL) y 90.41
 solo si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28.
+
+**Drill de aislamiento Q34 (2026-12-02 02:36-02:40Z).** Con Gate AWS: `deregister-targets` de `i-0ad17d87511600372` durante
+151 s con una sola instancia sirviendo; 207/207 respuestas 200 por CloudFront, drenado 33 s, recuperacion a `healthy` en 5 s,
+0 eventos >= 500, ASG 2/2/2 intacto. Q34 pasa a PASS. Proyeccion no oficial: 84.57 conservadora (25 PASS / 8 PARTIAL / 1 FAIL)
+y 92.08 si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28. Tag y Release `v0.24.0+2736ad7c91ad` publicados.

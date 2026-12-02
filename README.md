@@ -12,7 +12,7 @@ Backend Go de Nexum (finanzas personales). Repositorio público `nexumpr/Nexum-B
 | Entrada | CloudFront HTTPS → VPC Origin → ALB interno HTTP:80 → 2 EC2 Go:8080 |
 | Datos | DynamoDB `NEXUM_CORE_H08I` (SSE-KMS con clave administrada por AWS, PITR) + Redis OSS `cache.t4g.micro` de un nodo con TLS, cifrado en reposo y RBAC |
 | Certificación funcional | **74 PASS automáticos + E014 con verificación externa atestada** sobre v0.24.0 (0 FAIL); el harness devuelve RC≠0 en `PURGED` por diseño. Detalle: `sdd/_control/H09/EVIDENCIA_CERT_75_V0240.md` |
-| Autoevaluación DevSecOps (no oficial) | 82,90/100 conservadora; 90,41 solo si el auditor acepta cinco criterios literales. Ver `sdd/_control/H09/MATRIZ_AUDITORIA_FINAL_H09.md` |
+| Autoevaluación DevSecOps (no oficial) | 84,57/100 conservadora; 92,08 solo si el auditor acepta cinco criterios literales. Ver `sdd/_control/H09/MATRIZ_AUDITORIA_FINAL_H09.md` |
 | Plan AWS | FREE/ACTIVE; sin cargos personales; créditos y vigencia se verifican en cada Gate |
 | Gobierno | H09 cerrado y listo para auditoría independiente; H10 no iniciado |
 
@@ -45,7 +45,7 @@ El CI de `go-backend.yml` ejecuta doce jobs más `validar`: formato/vet/build/pr
 - Redis de un nodo sin Multi-AZ ni failover (HA pospuesto); es un punto único de fallo declarado.
 - Cifrado con claves administradas por AWS (sin CMK propia): aceptación formal ratificada, `sdd/_control/H09/ACEPTACION_RIESGO_Q19_H09.md`.
 - Sin environment `aws-deploy` ni OIDC (bloqueado por SCP) y sin CD ejecutado; el despliegue es asistido y requiere Gate por SHA de plan.
-- Releases con la convención `vX.Y.Z+<sha12>`; los tags y GitHub Releases publicados llegan hasta `v0.23.0`; el de `v0.24.0` se publica con su propio Gate.
+- Releases con la convención `vX.Y.Z+<sha12>`; tags y GitHub Releases publicados hasta `v0.24.0+2736ad7c91ad` (binario, unidad systemd, SHA-256 y SBOM).
 - Sin pentest externo; el DAST (ZAP) corre sobre un harness loopback, no sobre producción.
 
 ## Reglas de trabajo
