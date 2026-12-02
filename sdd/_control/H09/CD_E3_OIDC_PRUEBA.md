@@ -78,3 +78,7 @@ Entradas por separado (mismo contenido, para `--permitir`):
 - La política usa `Resource "*"` por limitación de la acción; se acota por región, y el trust solo admite el subject del environment de prueba.
 - **No acredita CD completo**: no hay despliegue, publicación, Instance Refresh ni rollback. El CD sigue deshabilitado y el procedimiento asistido sigue vigente.
 - `NOT_RUN`: terraform plan/apply, creación del rol, corridas del workflow en GitHub, `gh attestation` real, comportamiento de `workflow_ref`/`job_workflow_ref` en un token real.
+
+## Excepcion del escaner IaC (PR #216)
+
+`herramientas/verificar_iac_devsecops.py` admite UN unico `Resource "*"`: el statement exacto de este archivo (Effect Allow, accion `autoscaling:DescribeAutoScalingGroups`, condicion `aws:RequestedRegion=us-east-2`, sin claves adicionales, una vez por archivo). La accion no tiene tipo de recurso en la tabla de autorizacion de Amazon EC2 Auto Scaling, por lo que solo admite Resource `*`. Cualquier otra variacion, archivo o statement adicional sigue fallando.

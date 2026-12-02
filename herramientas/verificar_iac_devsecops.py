@@ -11,7 +11,9 @@ Reglas:
 - S3_SIN_CIFRADO: cada bucket debe tener un recurso de cifrado que lo referencie
   **dentro de su propio bloque** y con `sse_algorithm` válido.
 - S3_CIFRADO_NO_VERIFICABLE: cifrado con expresión dinámica no asociable.
-- IAM_WILDCARD: comodín `*` en Action/Resource escalar o en listas.
+- IAM_WILDCARD: comodín `*` en Action/Resource escalar o en listas. Única excepción de `Resource`:
+  el statement EXACTO de `modules/iam/oidc_prueba.tf` (ver `EXCEPCION_RESOURCE_COMODIN`); cualquier
+  otra variación, archivo o statement adicional sigue fallando; si no se puede verificar, falla cerrado.
 - FORCE_DESTROY, ACL_PUBLICA.
 - TFSTATE_RASTREADO / GIT_CHECK_FAILED: si Git no puede verificar, falla cerrado.
 
@@ -42,6 +44,85 @@ PATRON_CIDR = re.compile(
 PATRON_IAM_LISTA = re.compile(r"[\"']?(Action|Resource|actions|resources)[\"']?\s*[:=]\s*(\[[^\]]*\])", re.S)
 PATRON_IAM_ESCALAR = re.compile(r"[\"']?(Action|Resource|actions|resources)[\"']?\s*[:=]\s*[\"']\*[\"']")
 PATRON_FORCE = re.compile(r"force_destroy\s*=\s*true")
+
+# Excepcion ESTRICTA y unica a IAM_WILDCARD de `Resource`. `autoscaling:DescribeAutoScalingGroups` no admite
+# autorizacion a nivel de recurso (tabla de acciones, recursos y claves de condicion de Amazon EC2 Auto Scaling:
+# la accion no tiene tipo de recurso, por lo que solo puede concederse con Resource "*"). Se admite UNICAMENTE el
+# statement de lectura del rol de prueba OIDC: archivo exacto, Effect Allow, una sola accion, Resource "*" y
+# la condicion aws:RequestedRegion = us-east-2, sin claves adicionales, y una sola vez por archivo.
+EXCEPCION_RESOURCE_COMODIN = {
+    "archivo": "modules/iam/oidc_prueba.tf",
+    "accion": "autoscaling:DescribeAutoScalingGroups",
+    "condicion": '{StringEquals={"aws:RequestedRegion"="us-east-2"}}',
+    "claves_permitidas": {"Sid", "Effect", "Action", "Resource", "Condition"},
+    "maximo": 1,
+}
+
+
+def _bloque_envolvente(texto: str, posicion: int) -> str | None:
+    """Cuerpo del bloque `{ ... }` mas interno que contiene `posicion` (None si no se puede determinar)."""
+    nivel = 0
+    inicio = None
+    for i in range(posicion, -1, -1):
+        c = texto[i]
+        if c == "}":
+            nivel += 1
+        elif c == "{":
+            if nivel == 0:
+                inicio = i
+                break
+            nivel -= 1
+    if inicio is None:
+        return None
+    nivel = 0
+    for j in range(inicio, len(texto)):
+        if texto[j] == "{":
+            nivel += 1
+        elif texto[j] == "}":
+            nivel -= 1
+            if nivel == 0:
+                return texto[inicio + 1:j]
+    return None
+
+
+def _valores_de_primer_nivel(cuerpo: str) -> dict[str, str] | None:
+    valores: dict[str, str] = {}
+    clave = None
+    profundidad = 0
+    for linea in cuerpo.splitlines():
+        if profundidad == 0:
+            m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)", linea)
+            if m:
+                clave = m.group(1)
+                valores[clave] = m.group(2)
+            elif clave and linea.strip():
+                valores[clave] += linea
+        elif clave:
+            valores[clave] += linea
+        profundidad += sum(linea.count(c) for c in "{[(") - sum(linea.count(c) for c in "}])")
+        if profundidad < 0:
+            return None
+    return valores if profundidad == 0 else None
+
+
+def _statement_exento(texto: str, posicion: int) -> bool:
+    """True solo si el statement que contiene el comodin es EXACTAMENTE el autorizado; si no, falla cerrado."""
+    cuerpo = _bloque_envolvente(texto, posicion)
+    if cuerpo is None or "${" in cuerpo or "%{" in cuerpo:
+        return False
+    valores = _valores_de_primer_nivel(cuerpo)
+    if valores is None or not {"Effect", "Action", "Resource", "Condition"} <= set(valores):
+        return False
+    if not set(valores) <= EXCEPCION_RESOURCE_COMODIN["claves_permitidas"]:
+        return False
+    limpio = {k: re.sub(r"\s+", "", v) for k, v in valores.items()}
+    accion = EXCEPCION_RESOURCE_COMODIN["accion"]
+    return (
+        limpio["Effect"] == '"Allow"'
+        and limpio["Action"] in (f'["{accion}"]', f'"{accion}"')
+        and limpio["Resource"] in ('["*"]', '"*"')
+        and limpio["Condition"] == EXCEPCION_RESOURCE_COMODIN["condicion"]
+    )
 PATRON_ACL = re.compile(r"acl\s*=\s*\"(public-read|public-read-write|authenticated-read)\"")
 
 
@@ -200,6 +281,8 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
 
     for archivo in archivos:
         texto = _sin_comentarios(archivo.read_text(encoding="utf-8", errors="replace"))
+        exentos_usados = 0
+        es_archivo_excepcion = archivo.relative_to(raiz).as_posix() == EXCEPCION_RESOURCE_COMODIN["archivo"]
         rangos_data = _rangos_data(texto)
         docs_kms = _docs_de_kms(texto)
         for tipo, nombre, cuerpo, posicion in _recursos(texto):
@@ -228,6 +311,14 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
                     coincidencia.start(), rangos_data, docs_kms
                 ):
                     continue
+                if (
+                    coincidencia.group(1).lower() == "resource"
+                    and es_archivo_excepcion
+                    and exentos_usados < EXCEPCION_RESOURCE_COMODIN["maximo"]
+                    and _statement_exento(texto, coincidencia.start())
+                ):
+                    exentos_usados += 1
+                    continue
                 hallazgos.append({
                     "regla": "IAM_WILDCARD", "severidad": "HIGH",
                     "archivo": archivo.relative_to(raiz).as_posix(),
@@ -237,6 +328,14 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
             if coincidencia.group(1).lower() == "resource" and _en_documento_de_kms(
                 coincidencia.start(), rangos_data, docs_kms
             ):
+                continue
+            if (
+                coincidencia.group(1).lower() == "resource"
+                and es_archivo_excepcion
+                and exentos_usados < EXCEPCION_RESOURCE_COMODIN["maximo"]
+                and _statement_exento(texto, coincidencia.start())
+            ):
+                exentos_usados += 1
                 continue
             hallazgos.append({
                 "regla": "IAM_WILDCARD", "severidad": "HIGH",

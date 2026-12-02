@@ -2745,3 +2745,9 @@ workflow `cd-oidc-prueba.yml` con `modo` claims|completo, claims EXACTOS (`workf
 workflow (solo GET). Sin plan/apply ni ejecucion; la allowlist del plan real queda `NOT_VERIFIED`. Hallazgo de diseno: la bucket policy de artefactos
 solo permite PutObject a runtime/publicador y ListBucket solo a `AccountFullAccessRole`: el rol de CD no podria publicar en S3 sin un cambio de la
 bucket policy (Gate).
+
+**PR #216 - correccion del escaner IaC (2026-12-02).** El CI marco `IAM_WILDCARD` en `modules/iam/oidc_prueba.tf` por el `Resource "*"` de
+`autoscaling:DescribeAutoScalingGroups` (accion sin autorizacion a nivel de recurso). Se añadio a `verificar_iac_devsecops.py` una excepcion
+ESTRICTA y unica (archivo exacto, statement exacto: Effect Allow, una sola accion, Resource `*`, condicion `aws:RequestedRegion=us-east-2`, sin
+claves adicionales, una vez por archivo; si no se puede verificar, falla cerrado), con 12 pruebas positivas y negativas. Trivy, sus severidades y
+la regla IAM_WILDCARD no se tocaron.
