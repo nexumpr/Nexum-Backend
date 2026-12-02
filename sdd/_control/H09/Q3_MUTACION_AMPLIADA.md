@@ -20,8 +20,8 @@
 
 Evidencia compuesta por dos ejecuciones:
 
-1. Corrida completa (16 archivos, `--paralelo 3`, 646 s, 2026-12-02): 185 válidos, 184 eliminados, 1 superviviente (I16), 5 equivalentes. Puntuación 0.9946. `Q3_MUTACION_corrida_completa.json` (SHA-256 `7146f2859a30f053a3cdcf8999835f5e8e87081e933e1005fe8ebdb36f9d1d4d`).
-2. Tras añadir únicamente la variación `fecha` a `TestMutHashV1CadaCampoSemanticoCambiaElHash`, ejecución focalizada de `movements/movements.go` (95 s): 16 válidos, 16 eliminados, 0 supervivientes, exit 0. `Q3_MUTACION_i16_movements.json` (SHA-256 `09520dc70d67f0c9915eb946c6f8ee76a961c27589219621b52f80d0edb18603`).
+1. Corrida completa (16 archivos, `--paralelo 3`, 646 s, 2026-12-02): 185 válidos, 184 eliminados, 1 superviviente (I16), 5 equivalentes. Puntuación 0.9946. `Q3_MUTACION_corrida_completa.json` (SHA-256 del blob versionado, LF, `36b18081384592851f4f39ad9b4adf402be7eff79b5eb309927c7efc83d34027`).
+2. Tras añadir únicamente la variación `fecha` a `TestMutHashV1CadaCampoSemanticoCambiaElHash`, ejecución focalizada de `movements/movements.go` (95 s): 16 válidos, 16 eliminados, 0 supervivientes, exit 0. `Q3_MUTACION_i16_movements.json` (SHA-256 del blob versionado, LF, `ea3d8910f90ac22dca48d828f4c81b4cbf08ec30de061b7042f425cce1fb53bb`).
 
 Consolidación: I16 pasa de superviviente a eliminado; 185/185 válidos eliminados (1.0) **por composición de dos ejecuciones**, no por una corrida única sobre el estado final. La prueba nueva solo añade una variación de entrada; no se modificó ninguna otra prueba ni código de producción, por lo que no puede revivir mutantes ya eliminados (no se re-ejecutó el resto: se declara como limitación).
 
