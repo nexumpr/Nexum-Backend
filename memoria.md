@@ -2751,3 +2751,5 @@ bucket policy (Gate).
 ESTRICTA y unica (archivo exacto, statement exacto: Effect Allow, una sola accion, Resource `*`, condicion `aws:RequestedRegion=us-east-2`, sin
 claves adicionales, una vez por archivo; si no se puede verificar, falla cerrado), con 12 pruebas positivas y negativas. Trivy, sus severidades y
 la regla IAM_WILDCARD no se tocaron.
+
+**Frente D — Q3 mutation ampliado y politica Q21 (2026-12-02).** Perfil opcional `--perfil seguridad` (16 archivos; catalogo 190 IDs unicos = 185 validos + 5 equivalentes S4/S5/F7/V10/C5; la cifra 196 citada antes era erronea). Corrida completa 184/185 (0.9946, 646 s) y cierre del unico superviviente I16 con la variacion `fecha` del test de hash v1 (movements.go 16/16). Evidencia compuesta por dos ejecuciones, no una corrida unica; no es cobertura global. CI sigue con el perfil rapido. Politica de retencion Q21 documentada como propuesta pendiente de ratificacion, sin PASS. Ver `sdd/_control/H09/Q3_MUTACION_AMPLIADA.md`.

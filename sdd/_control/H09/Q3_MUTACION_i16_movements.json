@@ -1,0 +1,178 @@
+{
+  "perfil": "seguridad",
+  "fecha_utc": "2026-12-02T14:37:41Z",
+  "duracion_s": 95.0,
+  "paralelo": 1,
+  "umbral": 0.8,
+  "paquetes": [
+    {
+      "paquete": "internal/application/movements",
+      "archivo": "internal/application/movements/movements.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "92d4c361226284f7a1527394921a88619d6062bd41ccfe4b8023317330c7b617",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 94.9,
+      "mutantes": [
+        {
+          "id": "I1",
+          "descripcion": "Idempotencia v2: el tipo no entra en el hash",
+          "linea": 446,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I2",
+          "descripcion": "Idempotencia v2: el importe no entra en el hash",
+          "linea": 447,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I3",
+          "descripcion": "Idempotencia v2: la divisa no entra en el hash",
+          "linea": 448,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I4",
+          "descripcion": "Idempotencia v2: la categoria no entra en el hash",
+          "linea": 449,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I5",
+          "descripcion": "Idempotencia v2: la descripcion no entra en el hash",
+          "linea": 450,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I6",
+          "descripcion": "Idempotencia v2: la fecha no entra en el hash",
+          "linea": 451,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I7",
+          "descripcion": "Idempotencia v2: sin prefijo de longitud (colisiones entre campos)",
+          "linea": 456,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I8",
+          "descripcion": "Idempotencia: replay con cualquier hash v2",
+          "linea": 480,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I9",
+          "descripcion": "Idempotencia: se ignora el hash v2 almacenado",
+          "linea": 479,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I10",
+          "descripcion": "Idempotencia v1: el hash legado no se compara",
+          "linea": 482,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I11",
+          "descripcion": "Idempotencia v1: cuerpo no interpretable se acepta como replay",
+          "linea": 486,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I12",
+          "descripcion": "Idempotencia v1: el importe no se compara con el cuerpo almacenado",
+          "linea": 490,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I13",
+          "descripcion": "Idempotencia v1: la divisa no se compara con el cuerpo almacenado",
+          "linea": 491,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I14",
+          "descripcion": "Idempotencia v1: el importe no entra en el hash",
+          "linea": 425,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I15",
+          "descripcion": "Idempotencia v1: la divisa no entra en el hash",
+          "linea": 426,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I16",
+          "descripcion": "Idempotencia v1: la fecha no entra en el hash",
+          "linea": 429,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 16,
+      "muertos": 16,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    }
+  ],
+  "resumen_por_paquete": {
+    "internal/application/movements": {
+      "archivos": [
+        "internal/application/movements/movements.go"
+      ],
+      "validos": 16,
+      "muertos": 16,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    }
+  },
+  "validos": 16,
+  "muertos": 16,
+  "puntuacion": 1.0,
+  "equivalentes": 0,
+  "invalidos": 0,
+  "no_alcanzables": 0,
+  "supervivientes": 0
+}

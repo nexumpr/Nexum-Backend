@@ -28,3 +28,23 @@ func TestNewRechazaDivisaConCaracteresFueraDeAZ(t *testing.T) {
 		}
 	}
 }
+
+// Cierra el mutante M12 (Equals con || en lugar de &&), que ninguna prueba ejercitaba.
+func TestEqualsExigeImporteYDivisaIguales(t *testing.T) {
+	base := money.MustNew(1000, "MXN")
+	casos := []struct {
+		nombre string
+		otro   money.Money
+		igual  bool
+	}{
+		{"mismo importe y divisa", money.MustNew(1000, "MXN"), true},
+		{"mismo importe, otra divisa", money.MustNew(1000, "USD"), false},
+		{"otro importe, misma divisa", money.MustNew(1001, "MXN"), false},
+		{"todo distinto", money.MustNew(5, "USD"), false},
+	}
+	for _, c := range casos {
+		if got := base.Equals(c.otro); got != c.igual {
+			t.Fatalf("%s: Equals=%v; se esperaba %v", c.nombre, got, c.igual)
+		}
+	}
+}

@@ -1,0 +1,1997 @@
+{
+  "perfil": "seguridad",
+  "fecha_utc": "2026-12-02T14:11:59Z",
+  "duracion_s": 646.0,
+  "paralelo": 3,
+  "umbral": 0.8,
+  "paquetes": [
+    {
+      "paquete": "internal/domain/money",
+      "archivo": "internal/domain/money/money.go",
+      "pruebas": [
+        "./tests/unit/domain"
+      ],
+      "objetivo_sha256": "97b9457856d2331370888ef499673fa1dc6b7ac73e985c0c966d85a54405e6b9",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 53.9,
+      "mutantes": [
+        {
+          "id": "M1",
+          "descripcion": "Add suma en vez de restar",
+          "linea": 70,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M2",
+          "descripcion": "New acepta divisas de 4 letras",
+          "linea": 31,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M3",
+          "descripcion": "New no valida el limite superior A-Z",
+          "linea": 35,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M4",
+          "descripcion": "New no normaliza a mayusculas",
+          "linea": 30,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M5",
+          "descripcion": "Amount devuelve un centavo de mas",
+          "linea": 56,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M6",
+          "descripcion": "Subtract suma en vez de restar",
+          "linea": 81,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M7",
+          "descripcion": "Add no rechaza divisas distintas",
+          "linea": 66,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M8",
+          "descripcion": "Subtract no rechaza divisas distintas",
+          "linea": 77,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M9",
+          "descripcion": "Multiply suma en vez de multiplicar",
+          "linea": 89,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M10",
+          "descripcion": "IsPositive incluye el cero",
+          "linea": 101,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M11",
+          "descripcion": "IsNegative incluye el cero",
+          "linea": 106,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M12",
+          "descripcion": "Equals exige solo uno de los dos campos",
+          "linea": 111,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M13",
+          "descripcion": "Formatted pierde el signo negativo",
+          "linea": 119,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M14",
+          "descripcion": "Formatted no rellena los centavos a 2 digitos",
+          "linea": 124,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "M15",
+          "descripcion": "IsZero invertido",
+          "linea": 96,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 15,
+      "muertos": 15,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/domain/financial",
+      "archivo": "internal/domain/financial/calculation.go",
+      "pruebas": [
+        "./tests/unit/financial",
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "c20f4515fcbc4126c77c321d60ddf02fed2bde3d15cf772ab0c7b5c78ccb5c01",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 79.3,
+      "mutantes": [
+        {
+          "id": "F1",
+          "descripcion": "Equivalente mensual acepta importes negativos",
+          "linea": 54,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "F2",
+          "descripcion": "Redondeo HALF_UP sustituido por truncado",
+          "linea": 79,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "F3",
+          "descripcion": "Factor DAILY con denominador incorrecto",
+          "linea": 31,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "F4",
+          "descripcion": "Factor FORTNIGHTLY incorrecto",
+          "linea": 35,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "F5",
+          "descripcion": "Factor SEMIANNUAL incorrecto",
+          "linea": 43,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "F6",
+          "descripcion": "Frecuencia desconocida aceptada",
+          "linea": 47,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "F7",
+          "descripcion": "ONCE deja de cortocircuitar a cero",
+          "linea": 65,
+          "rc": 0,
+          "estado": "EQUIVALENTE",
+          "evidencia_fallo_de_prueba": false,
+          "justificacion_equivalente": "con ONCE (num=0, den=1) el calculo posterior da (importe*0+0)/1 = 0: el resultado es identico al cortocircuito; el atajo es solo una optimizacion."
+        }
+      ],
+      "validos": 6,
+      "muertos": 6,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "F7"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/domain/financial",
+      "archivo": "internal/domain/financial/split.go",
+      "pruebas": [
+        "./tests/unit/financial",
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "642c3fffde1dcd36568dd9d461f8bf057ad72fac70f2a5b10d6c787ad9afed0e",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 69.2,
+      "mutantes": [
+        {
+          "id": "S1",
+          "descripcion": "Reparto acepta montos negativos",
+          "linea": 39,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "S2",
+          "descripcion": "Orden de reparto invertido (no determinista entre nodos)",
+          "linea": 53,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "S3",
+          "descripcion": "Meta con capacidad se descarta al repartir",
+          "linea": 69,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "S4",
+          "descripcion": "Frontera de centavos menores que metas",
+          "linea": 80,
+          "rc": 0,
+          "estado": "EQUIVALENTE",
+          "evidencia_fallo_de_prueba": false,
+          "justificacion_equivalente": "con remanente == metas elegibles ambas ramas asignan exactamente 1 centavo a cada meta elegible (todas tienen capacidad >= 1): resultado identico."
+        },
+        {
+          "id": "S5",
+          "descripcion": "Restante negativo devuelto como cero con <=",
+          "linea": 18,
+          "rc": 0,
+          "estado": "EQUIVALENTE",
+          "evidencia_fallo_de_prueba": false,
+          "justificacion_equivalente": "con rem == 0 ambas ramas devuelven 0."
+        },
+        {
+          "id": "S6",
+          "descripcion": "El remanente reparte un centavo extra a metas fuera de rango",
+          "linea": 101,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "S7",
+          "descripcion": "Se pierde el sobrante no distribuido",
+          "linea": 129,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 5,
+      "muertos": 5,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "S4",
+        "S5"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/infrastructure/security",
+      "archivo": "internal/infrastructure/security/hasher.go",
+      "pruebas": [
+        "./tests/unit/security",
+        "./tests/security"
+      ],
+      "objetivo_sha256": "aa2d657d38188202884355a8014ba16e1415b0dcd0b8c7284e5425cdb1796927",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 66.2,
+      "mutantes": [
+        {
+          "id": "H1",
+          "descripcion": "Argon2: sin cota inferior de memoria",
+          "linea": 62,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H2",
+          "descripcion": "Argon2: sin cota inferior de iteraciones",
+          "linea": 65,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H3",
+          "descripcion": "Argon2: sin tope de paralelismo (DoS)",
+          "linea": 68,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H4",
+          "descripcion": "Argon2: sin tope de longitud de sal",
+          "linea": 71,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H5",
+          "descripcion": "Argon2: longitud de digest invertida",
+          "linea": 74,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H6",
+          "descripcion": "Verificacion acepta contrasena incorrecta",
+          "linea": 188,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H7",
+          "descripcion": "Verificacion acepta otros algoritmos",
+          "linea": 147,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H8",
+          "descripcion": "Verificacion sin comprobar numero de segmentos",
+          "linea": 143,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H9",
+          "descripcion": "Verificacion sin cota de longitud del hash",
+          "linea": 138,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H10",
+          "descripcion": "Version de argon2 no exigida",
+          "linea": 152,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H11",
+          "descripcion": "Verificacion acepta contrasena u hash vacios",
+          "linea": 133,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H12",
+          "descripcion": "HashPassword acepta contrasena vacia",
+          "linea": 97,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H13",
+          "descripcion": "Sal de longitud reducida",
+          "linea": 101,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "H14",
+          "descripcion": "Sal fija en lugar de aleatoria",
+          "linea": 102,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 14,
+      "muertos": 14,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/infrastructure/security",
+      "archivo": "internal/infrastructure/security/token.go",
+      "pruebas": [
+        "./tests/unit/security",
+        "./tests/security"
+      ],
+      "objetivo_sha256": "fc6af37213e30698409ab394005d7f78328a2808ae3602134ef28a604fb29c12",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 53.3,
+      "mutantes": [
+        {
+          "id": "T1",
+          "descripcion": "JWT: algoritmo 'none' aceptado en cabecera",
+          "linea": 210,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T2",
+          "descripcion": "JWT: typ no exigido",
+          "linea": 214,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T3",
+          "descripcion": "JWT: firma no verificada",
+          "linea": 245,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T4",
+          "descripcion": "JWT: issuer no verificado",
+          "linea": 250,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T5",
+          "descripcion": "JWT: audience no verificada",
+          "linea": 253,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T6",
+          "descripcion": "JWT: sub o sid ausentes aceptados",
+          "linea": 256,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T7",
+          "descripcion": "JWT: jti ausente aceptado",
+          "linea": 259,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T8",
+          "descripcion": "JWT: claims temporales no positivos aceptados",
+          "linea": 262,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T9",
+          "descripcion": "JWT: tokens expirados dentro de una ventana ampliada",
+          "linea": 267,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T10",
+          "descripcion": "JWT: nbf futuro aceptado",
+          "linea": 271,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T11",
+          "descripcion": "JWT: iat futuro aceptado",
+          "linea": 275,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T12",
+          "descripcion": "JWT: exp anterior a iat aceptado",
+          "linea": 279,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T13",
+          "descripcion": "JWT: vida maxima fuera de politica aceptada",
+          "linea": 282,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T14",
+          "descripcion": "JWT: la epoca de revocacion se descarta al validar",
+          "linea": 292,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T15",
+          "descripcion": "JWT: la epoca no se firma al emitir",
+          "linea": 157,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T16",
+          "descripcion": "JWT: nbf emitido en el futuro",
+          "linea": 153,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T17",
+          "descripcion": "JWT: vida por defecto de 24 horas",
+          "linea": 128,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T18",
+          "descripcion": "JWT: se emite sin sujeto",
+          "linea": 116,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T19",
+          "descripcion": "Keyring: claves menores de 2048 bits aceptadas",
+          "linea": 101,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T20",
+          "descripcion": "Keyring: kid duplicado con otra clave aceptado",
+          "linea": 104,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T21",
+          "descripcion": "Keyring: kid vacio aceptado",
+          "linea": 95,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T22",
+          "descripcion": "JWT: emisor del token emitido incorrecto",
+          "linea": 148,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "T23",
+          "descripcion": "JWT: sin kid en la cabecera emitida",
+          "linea": 144,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 23,
+      "muertos": 23,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/transport/http/middleware",
+      "archivo": "internal/transport/http/middleware/auth.go",
+      "pruebas": [
+        "./tests/unit/transport",
+        "./tests/unit/security",
+        "./tests/security"
+      ],
+      "objetivo_sha256": "616d9b224fb368b97704b78b3405dd4e5a2bdfdd5d426e02b54ef82152ad5960",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 33.3,
+      "mutantes": [
+        {
+          "id": "A1",
+          "descripcion": "Middleware: cabecera Authorization ausente no se rechaza de forma explicita",
+          "linea": 42,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A2",
+          "descripcion": "Middleware: esquema distinto de Bearer aceptado",
+          "linea": 55,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A3",
+          "descripcion": "Middleware: token sin sub/sid aceptado",
+          "linea": 86,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A4",
+          "descripcion": "Middleware: no se consulta el estado de la sesion (revocacion)",
+          "linea": 98,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A5",
+          "descripcion": "Middleware: se ignora la epoca de revocacion",
+          "linea": 99,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A6",
+          "descripcion": "Middleware: el userID del contexto sale del claim equivocado (IDOR)",
+          "linea": 126,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A7",
+          "descripcion": "Middleware: sesion inalcanzable degrada a sin revocacion",
+          "linea": 141,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A8",
+          "descripcion": "Middleware: token expirado no distingue TOKEN_EXPIRED",
+          "linea": 71,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A9",
+          "descripcion": "Middleware: error de dependencia se trata como sesion no valida (401)",
+          "linea": 100,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A10",
+          "descripcion": "Middleware: SessionID del contexto sustituido por el sujeto",
+          "linea": 127,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "A11",
+          "descripcion": "Middleware: los roles del token se descartan",
+          "linea": 128,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 11,
+      "muertos": 11,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/application/identity",
+      "archivo": "internal/application/identity/refresh.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "db00a1f3de97b758414560b59d558772db0e73c3e2d642292ac571dd3fcfb134",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 50.7,
+      "mutantes": [
+        {
+          "id": "R1",
+          "descripcion": "Refresh: token sin cota de longitud",
+          "linea": 212,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R2",
+          "descripcion": "Refresh: espacios permitidos en el token",
+          "linea": 218,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R3",
+          "descripcion": "Refresh: reutilizacion por Used ignorada (replay)",
+          "linea": 330,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R4",
+          "descripcion": "Refresh: localizador caducado aceptado",
+          "linea": 340,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R5",
+          "descripcion": "Refresh: estado desconocido del localizador aceptado",
+          "linea": 343,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R6",
+          "descripcion": "Refresh: localizador de otro usuario o sesion aceptado",
+          "linea": 353,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R7",
+          "descripcion": "Refresh: sesion revocada puede renovar",
+          "linea": 359,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R8",
+          "descripcion": "Refresh: sesion expirada puede renovar",
+          "linea": 362,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R9",
+          "descripcion": "Refresh: digest distinto del vigente no se trata como replay",
+          "linea": 365,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R10",
+          "descripcion": "Refresh: deviceId distinto aceptado",
+          "linea": 371,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R11",
+          "descripcion": "Refresh: epoca de sesion no comparada con el perfil (A6)",
+          "linea": 391,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R12",
+          "descripcion": "Refresh: perfil de otro usuario aceptado",
+          "linea": 385,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R13",
+          "descripcion": "Refresh: cuenta no ACTIVE puede renovar",
+          "linea": 388,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R14",
+          "descripcion": "Refresh: perfil inexistente puede renovar",
+          "linea": 382,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R15",
+          "descripcion": "Refresh CAS: version esperada incorrecta",
+          "linea": 300,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R16",
+          "descripcion": "Refresh CAS: version nueva no incrementa",
+          "linea": 301,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R17",
+          "descripcion": "Refresh: el generador puede repetir el digest vigente",
+          "linea": 410,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R18",
+          "descripcion": "Refresh: la epoca de la rotacion se pierde",
+          "linea": 304,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R19",
+          "descripcion": "Refresh: la expiracion absoluta se extiende al rotar",
+          "linea": 302,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R20",
+          "descripcion": "Refresh: conflicto CAS no se reclasifica",
+          "linea": 307,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R21",
+          "descripcion": "Refresh: conflicto CAS devuelve exito",
+          "linea": 479,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R22",
+          "descripcion": "Refresh: replay tras conflicto CAS no revoca",
+          "linea": 449,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R23",
+          "descripcion": "Refresh: la epoca del token emitido no es la de la sesion",
+          "linea": 401,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "R24",
+          "descripcion": "Refresh: tipo de token incorrecto",
+          "linea": 316,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 24,
+      "muertos": 24,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/application/identity",
+      "archivo": "internal/application/identity/session_revoke.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "022629532d94faeb041126f427b5123e81d6ff90d4224c0e26160fd569ffdc86",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 34.5,
+      "mutantes": [
+        {
+          "id": "V1",
+          "descripcion": "Revocacion: sesion de otro usuario revocable (IDOR)",
+          "linea": 141,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V2",
+          "descripcion": "Revocacion: sesion expirada tratada como viva",
+          "linea": 145,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V3",
+          "descripcion": "Revocacion: sesion ya revocada se reescribe",
+          "linea": 149,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V4",
+          "descripcion": "Revocacion CAS: version esperada incorrecta",
+          "linea": 160,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V5",
+          "descripcion": "Revocacion: errores no CAS tratados como conflicto",
+          "linea": 166,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V6",
+          "descripcion": "Revocacion: relectura sin comprobar propiedad",
+          "linea": 176,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V7",
+          "descripcion": "Revocacion: formato de sessionId no validado",
+          "linea": 125,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V8",
+          "descripcion": "Revocacion: usuario vacio aceptado",
+          "linea": 120,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V9",
+          "descripcion": "Revocacion: relectura revocada no es idempotente",
+          "linea": 179,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V10",
+          "descripcion": "IsUUID: longitud minima en lugar de exacta",
+          "linea": 188,
+          "rc": 0,
+          "estado": "EQUIVALENTE",
+          "evidencia_fallo_de_prueba": false,
+          "justificacion_equivalente": "una cadena mas larga fallaria igualmente en la comprobacion final `posiciones == len(value)`: el resultado de IsUUID es identico."
+        },
+        {
+          "id": "V11",
+          "descripcion": "IsUUID: hex fuera de rango aceptado",
+          "linea": 203,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "V12",
+          "descripcion": "Revocacion: estado Revoked no se escribe",
+          "linea": 158,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 11,
+      "muertos": 11,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "V10"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/application/identity",
+      "archivo": "internal/application/identity/session_service.go",
+      "pruebas": [
+        "./tests/unit/security",
+        "./tests/unit/application",
+        "./tests/security"
+      ],
+      "objetivo_sha256": "2d0b6eb061458dd872907246a994b08d0bf58ee7fbcc1bee06591cf4f66de10d",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 38.0,
+      "mutantes": [
+        {
+          "id": "SS1",
+          "descripcion": "Sesiones: reutilizacion de refresh token no se detecta",
+          "linea": 219,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS2",
+          "descripcion": "Sesiones: token expirado aceptado",
+          "linea": 225,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS3",
+          "descripcion": "Sesiones: familia revocada no invalida el token",
+          "linea": 77,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS4",
+          "descripcion": "Sesiones: sesion revocada no invalida el token",
+          "linea": 77,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS5",
+          "descripcion": "Sesiones: la revocacion de familia no marca los tokens",
+          "linea": 100,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS6",
+          "descripcion": "Sesiones: sesion revocada se informa como activa",
+          "linea": 124,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS7",
+          "descripcion": "Sesiones: el token consumido no se marca como usado",
+          "linea": 90,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS8",
+          "descripcion": "Sesiones: la rotacion no hereda la familia",
+          "linea": 235,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "SS9",
+          "descripcion": "Sesiones: logout con sesion vacia aceptado",
+          "linea": 240,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 9,
+      "muertos": 9,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/application/identity",
+      "archivo": "internal/application/identity/login.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "720feb8eacb0d6c7c6500dafb2fa298f1f842b3777d793909836951824c212bb",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 28.4,
+      "mutantes": [
+        {
+          "id": "L1",
+          "descripcion": "Login: cuenta no ACTIVE puede autenticarse",
+          "linea": 262,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L2",
+          "descripcion": "Login: contrasena incorrecta aceptada si el hasher no devuelve error",
+          "linea": 258,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L3",
+          "descripcion": "Login: sin trabajo senuelo para usuarios inexistentes",
+          "linea": 251,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L4",
+          "descripcion": "Login: la epoca no se persiste en la sesion",
+          "linea": 302,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L5",
+          "descripcion": "Login: la epoca no se firma en el access token",
+          "linea": 285,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L6",
+          "descripcion": "Login: plataforma no soportada aceptada",
+          "linea": 223,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L7",
+          "descripcion": "Login: contrasena vacia aceptada",
+          "linea": 202,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L8",
+          "descripcion": "Login: refresh token persistido en claro",
+          "linea": 294,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L9",
+          "descripcion": "Login: la sesion no expira",
+          "linea": 300,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L10",
+          "descripcion": "Login: la sesion nace sin estado ACTIVE",
+          "linea": 301,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "L11",
+          "descripcion": "Login: identidad con error de almacen distinto de credenciales tratada como inexistente",
+          "linea": 245,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 11,
+      "muertos": 11,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/application/identity",
+      "archivo": "internal/application/identity/password_change.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "97fb11bcbde4d7ea968b3377799dc87553d065ab2d34616c56153d75ae89464c",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 31.2,
+      "mutantes": [
+        {
+          "id": "P1",
+          "descripcion": "Cambio de contrasena: perfil de otro usuario aceptado",
+          "linea": 194,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P2",
+          "descripcion": "Cambio de contrasena: no se incrementa la epoca (sesiones vivas)",
+          "linea": 231,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P3",
+          "descripcion": "Cambio de contrasena: epoca esperada incorrecta",
+          "linea": 230,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P4",
+          "descripcion": "Cambio de contrasena: version esperada incorrecta",
+          "linea": 228,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P5",
+          "descripcion": "Cambio de contrasena: cuenta no ACTIVE puede cambiarla",
+          "linea": 198,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P6",
+          "descripcion": "Cambio de contrasena: cuenta sin hash aceptada",
+          "linea": 201,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P7",
+          "descripcion": "Cambio de contrasena: verificacion negativa ignorada",
+          "linea": 216,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P8",
+          "descripcion": "Cambio de contrasena: sin cota superior de longitud",
+          "linea": 152,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P9",
+          "descripcion": "Cambio de contrasena: sujeto vacio aceptado",
+          "linea": 182,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P10",
+          "descripcion": "Cambio de contrasena: contrasena actual en blanco aceptada",
+          "linea": 143,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P11",
+          "descripcion": "Cambio de contrasena: perfil inexistente aceptado",
+          "linea": 191,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "P12",
+          "descripcion": "Cambio de contrasena: conflicto CAS reportado como disponibilidad",
+          "linea": 237,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 12,
+      "muertos": 12,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/application/movements",
+      "archivo": "internal/application/movements/movements.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "92d4c361226284f7a1527394921a88619d6062bd41ccfe4b8023317330c7b617",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 43.3,
+      "mutantes": [
+        {
+          "id": "I1",
+          "descripcion": "Idempotencia v2: el tipo no entra en el hash",
+          "linea": 446,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I2",
+          "descripcion": "Idempotencia v2: el importe no entra en el hash",
+          "linea": 447,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I3",
+          "descripcion": "Idempotencia v2: la divisa no entra en el hash",
+          "linea": 448,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I4",
+          "descripcion": "Idempotencia v2: la categoria no entra en el hash",
+          "linea": 449,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I5",
+          "descripcion": "Idempotencia v2: la descripcion no entra en el hash",
+          "linea": 450,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I6",
+          "descripcion": "Idempotencia v2: la fecha no entra en el hash",
+          "linea": 451,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I7",
+          "descripcion": "Idempotencia v2: sin prefijo de longitud (colisiones entre campos)",
+          "linea": 456,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I8",
+          "descripcion": "Idempotencia: replay con cualquier hash v2",
+          "linea": 480,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I9",
+          "descripcion": "Idempotencia: se ignora el hash v2 almacenado",
+          "linea": 479,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I10",
+          "descripcion": "Idempotencia v1: el hash legado no se compara",
+          "linea": 482,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I11",
+          "descripcion": "Idempotencia v1: cuerpo no interpretable se acepta como replay",
+          "linea": 486,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I12",
+          "descripcion": "Idempotencia v1: el importe no se compara con el cuerpo almacenado",
+          "linea": 490,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I13",
+          "descripcion": "Idempotencia v1: la divisa no se compara con el cuerpo almacenado",
+          "linea": 491,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I14",
+          "descripcion": "Idempotencia v1: el importe no entra en el hash",
+          "linea": 425,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I15",
+          "descripcion": "Idempotencia v1: la divisa no entra en el hash",
+          "linea": 426,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "I16",
+          "descripcion": "Idempotencia v1: la fecha no entra en el hash",
+          "linea": 429,
+          "rc": 0,
+          "estado": "SUPERVIVIENTE",
+          "evidencia_fallo_de_prueba": false
+        }
+      ],
+      "validos": 16,
+      "muertos": 15,
+      "supervivientes": [
+        "I16"
+      ],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 0.9375
+    },
+    {
+      "paquete": "internal/application/movements",
+      "archivo": "internal/application/movements/service.go",
+      "pruebas": [
+        "./tests/unit/application"
+      ],
+      "objetivo_sha256": "ad3adcc3ed6e910f4d604ab8806c4ff8543464ee151a9d8440671fcc5880dc83",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 25.1,
+      "mutantes": [
+        {
+          "id": "MS1",
+          "descripcion": "Movimientos: titular vacio aceptado al crear",
+          "linea": 172,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "MS2",
+          "descripcion": "Movimientos: el titular se descarta al persistir",
+          "linea": 213,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "MS3",
+          "descripcion": "Movimientos: tombstone editable",
+          "linea": 405,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "MS4",
+          "descripcion": "Movimientos: version obsoleta (If-Match) ignorada",
+          "linea": 415,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "MS5",
+          "descripcion": "Movimientos: movimiento vinculado a aportacion editable",
+          "linea": 412,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "MS6",
+          "descripcion": "Movimientos: la clave de idempotencia no se propaga",
+          "linea": 215,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "MS7",
+          "descripcion": "Movimientos: version inicial incorrecta",
+          "linea": 206,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 7,
+      "muertos": 7,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/adapters/dynamo",
+      "archivo": "internal/adapters/dynamo/logout_store.go",
+      "pruebas": [
+        "./tests/unit/dynamo"
+      ],
+      "objetivo_sha256": "6b7f9e2f553fc3fe214b3e3cefcad9ecf9c2cead1ad2b626cfbb121e058b5d9f",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 12.2,
+      "mutantes": [
+        {
+          "id": "D1",
+          "descripcion": "AuthorizeSession: sesion de otro usuario aceptada (IDOR)",
+          "linea": 220,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D2",
+          "descripcion": "AuthorizeSession: epoca de revocacion no comparada",
+          "linea": 243,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D3",
+          "descripcion": "AuthorizeSession: sesion revocada aceptada",
+          "linea": 224,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D4",
+          "descripcion": "AuthorizeSession: sesion expirada aceptada",
+          "linea": 227,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D5",
+          "descripcion": "AuthorizeSession: tipo de entidad no comprobado",
+          "linea": 217,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D6",
+          "descripcion": "AuthorizeSession: cuenta no ACTIVE autorizada",
+          "linea": 240,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D7",
+          "descripcion": "AuthorizeSession: ids vacios aceptados",
+          "linea": 205,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D8",
+          "descripcion": "AuthorizeSession: sin cliente autoriza",
+          "linea": 202,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D9",
+          "descripcion": "Logout CAS: la version esperada no se exige",
+          "linea": 126,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "D10",
+          "descripcion": "Logout CAS: la transicion no exige sesion ACTIVE",
+          "linea": 115,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 10,
+      "muertos": 10,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/adapters/dynamo",
+      "archivo": "internal/adapters/dynamo/refresh_store.go",
+      "pruebas": [
+        "./tests/unit/dynamo"
+      ],
+      "objetivo_sha256": "7a209ec03c3e91822d60275c73fab56989f13c3a192ea036958d1cda9472f40b",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 8.9,
+      "mutantes": [
+        {
+          "id": "RS1",
+          "descripcion": "Refresh CAS: el digest anterior no se exige",
+          "linea": 215,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "RS2",
+          "descripcion": "Refresh CAS: la version esperada no se exige",
+          "linea": 215,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "RS3",
+          "descripcion": "Refresh CAS: el localizador consumido sigue siendo usable",
+          "linea": 192,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "RS4",
+          "descripcion": "Refresh CAS: la epoca de revocacion no se exige",
+          "linea": 157,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "RS5",
+          "descripcion": "Refresh CAS: la cuenta propietaria no necesita estar ACTIVE",
+          "linea": 157,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 5,
+      "muertos": 5,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    {
+      "paquete": "internal/infrastructure/cache",
+      "archivo": "internal/infrastructure/cache/rate_limiter.go",
+      "pruebas": [
+        "./tests/unit/cache",
+        "./internal/infrastructure/cache"
+      ],
+      "objetivo_sha256": "adcb34c8bdb36bba8b673b88e9ae646e7be3c71517912d0b04d55c55f905974d",
+      "objetivo_intacto": true,
+      "linea_base": true,
+      "duracion_s": 18.3,
+      "mutantes": [
+        {
+          "id": "C1",
+          "descripcion": "Limitador: umbral off-by-one (bloquea una peticion antes)",
+          "linea": 53,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "C2",
+          "descripcion": "Limitador: umbral off-by-one (permite una peticion mas)",
+          "linea": 53,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "C3",
+          "descripcion": "Limitador: fail-open en endpoints de autenticacion",
+          "linea": 45,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "C4",
+          "descripcion": "Limitador: remanente incorrecto",
+          "linea": 57,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "C5",
+          "descripcion": "Limitador: guarda de remanente negativo",
+          "linea": 58,
+          "rc": 0,
+          "estado": "EQUIVALENTE",
+          "evidencia_fallo_de_prueba": false,
+          "justificacion_equivalente": "codigo muerto: rem solo se calcula si count <= maxRequests (el caso contrario retorna antes), por lo que rem >= 0 siempre."
+        },
+        {
+          "id": "C6",
+          "descripcion": "Limitador: no se devuelve retryAfter",
+          "linea": 54,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        },
+        {
+          "id": "C7",
+          "descripcion": "Limitador: se permite en lugar de denegar al exceder",
+          "linea": 54,
+          "rc": 1,
+          "estado": "MUERTO",
+          "evidencia_fallo_de_prueba": true
+        }
+      ],
+      "validos": 6,
+      "muertos": 6,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "C5"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    }
+  ],
+  "resumen_por_paquete": {
+    "internal/domain/money": {
+      "archivos": [
+        "internal/domain/money/money.go"
+      ],
+      "validos": 15,
+      "muertos": 15,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    "internal/domain/financial": {
+      "archivos": [
+        "internal/domain/financial/calculation.go",
+        "internal/domain/financial/split.go"
+      ],
+      "validos": 11,
+      "muertos": 11,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "calculation.go:F7",
+        "split.go:S4",
+        "split.go:S5"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    "internal/infrastructure/security": {
+      "archivos": [
+        "internal/infrastructure/security/hasher.go",
+        "internal/infrastructure/security/token.go"
+      ],
+      "validos": 37,
+      "muertos": 37,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    "internal/transport/http/middleware": {
+      "archivos": [
+        "internal/transport/http/middleware/auth.go"
+      ],
+      "validos": 11,
+      "muertos": 11,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    "internal/application/identity": {
+      "archivos": [
+        "internal/application/identity/refresh.go",
+        "internal/application/identity/session_revoke.go",
+        "internal/application/identity/session_service.go",
+        "internal/application/identity/login.go",
+        "internal/application/identity/password_change.go"
+      ],
+      "validos": 67,
+      "muertos": 67,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "session_revoke.go:V10"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    "internal/application/movements": {
+      "archivos": [
+        "internal/application/movements/movements.go",
+        "internal/application/movements/service.go"
+      ],
+      "validos": 23,
+      "muertos": 22,
+      "supervivientes": [
+        "movements.go:I16"
+      ],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 0.9565
+    },
+    "internal/adapters/dynamo": {
+      "archivos": [
+        "internal/adapters/dynamo/logout_store.go",
+        "internal/adapters/dynamo/refresh_store.go"
+      ],
+      "validos": 15,
+      "muertos": 15,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    },
+    "internal/infrastructure/cache": {
+      "archivos": [
+        "internal/infrastructure/cache/rate_limiter.go"
+      ],
+      "validos": 6,
+      "muertos": 6,
+      "supervivientes": [],
+      "invalidos": [],
+      "equivalentes": [
+        "rate_limiter.go:C5"
+      ],
+      "no_alcanzables": [],
+      "puntuacion": 1.0
+    }
+  },
+  "validos": 185,
+  "muertos": 184,
+  "puntuacion": 0.9946,
+  "equivalentes": 5,
+  "invalidos": 0,
+  "no_alcanzables": 0,
+  "supervivientes": 1
+}
