@@ -325,8 +325,10 @@ jobs:
             python3 herramientas/decidir_publicacion_s3.py --put-exit "$put" --sha256 "$digest"
             python3 -c "import json,sys; r=json.load(open('put.json')); assert r.get('ChecksumSHA256')==sys.argv[1], 'checksum devuelto distinto'; print('checksum_s3_ok', sys.argv[2])" "$b64" "$clave"
           }
-          publicar "releases/$IN_RELEASE_ID/nexum-backend-linux-arm64" release/nexum-backend-linux-arm64 "$IN_DIGEST"
-          publicar "releases/$IN_RELEASE_ID/nexum-backend.service" release/nexum-backend.service "$IN_DIGEST_UNIDAD"
+          CLAVE="releases/$IN_RELEASE_ID/nexum-backend-linux-arm64"
+          CLAVE_UNIDAD="releases/$IN_RELEASE_ID/nexum-backend.service"
+          publicar "$CLAVE" release/nexum-backend-linux-arm64 "$IN_DIGEST"
+          publicar "$CLAVE_UNIDAD" release/nexum-backend.service "$IN_DIGEST_UNIDAD"
 
       - name: Comprobar 2 nodos sanos antes de mutar
         run: |

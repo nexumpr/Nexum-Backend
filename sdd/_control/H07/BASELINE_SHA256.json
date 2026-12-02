@@ -3,8 +3,8 @@
   "files": {
     ".gitattributes": "320b485dc5480ee7e4bf09ae7456c4ec41b2f50499aa21c96d0ccfad45d1bffc",
     ".github/dependabot.yml": "ed5e2cf98b92a4eb2689649c50838ee7faa64c0c920a01ddefabbc14f2dfc0d7",
-    ".github/workflows/cd-backend.yml": "2f4cc412e7e18560613a213f3ef882c5c6f77e9dc518d22a00dfe02a9d7f899a",
-    ".github/workflows/cd-oidc-prueba.yml": "115cbfcaa71e0b9debf01824b0fd726cfff4cd5c3880c7ae2059688660dda001",
+    ".github/workflows/cd-backend.yml": "c3f45b35152d8c0233a6de98fc962e86bc7d76b671b3b546dfb5373a3bea5ee1",
+    ".github/workflows/cd-oidc-prueba.yml": "468c0629656d48694fbb71c4a443fabeb99bdd7fbb8f3dd3dd8f0c6b03d41743",
     ".github/workflows/codeql.yml": "6c01357bf0669bb925267d39e05dde13bf6d2dd99f54999c785c5c3d55440f63",
     ".github/workflows/dast.yml": "b18c9b46e5ae4e6ffc66f1e81498cf87d5ce64d255eab1922a6809e6fa39848e",
     ".github/workflows/go-backend.yml": "1333c1055c0dec0b1d6cf8aa4ad2339bf761dcc3c40e55f93162a727ab2fa2fc",

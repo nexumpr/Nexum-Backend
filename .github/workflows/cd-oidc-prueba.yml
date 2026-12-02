@@ -4,7 +4,7 @@ name: CD prueba OIDC (solo lectura)
 #
 # Aislamiento: usa un environment propio (`aws-oidc-prueba`, nexumpr como unico revisor, solo main) y un rol
 # de SOLO LECTURA independiente (`nexum-h08i-github-oidc-prueba-ro`). El rol de despliegue confia
-# exclusivamente en el subject `...:environment:aws-deploy`, por lo que este workflow no puede asumirlo.
+# exclusivamente en el subject del environment de despliegue, distinto del de esta prueba, por lo que este workflow no puede asumirlo.
 # Verifica los claims REALES del token (repositorio, IDs inmutables, environment, rama, workflow) antes de
 # asumir el rol, y la identidad STS efectiva (cuenta y rol exactos) despues. Aprobacion humana UNIPERSONAL
 # (nexumpr): no es separacion independiente de cuatro ojos.
