@@ -2,7 +2,9 @@
   "algorithm": "SHA256",
   "files": {
     ".gitattributes": "320b485dc5480ee7e4bf09ae7456c4ec41b2f50499aa21c96d0ccfad45d1bffc",
+    ".github/dependabot.yml": "ed5e2cf98b92a4eb2689649c50838ee7faa64c0c920a01ddefabbc14f2dfc0d7",
     ".github/workflows/cd-backend.yml": "200ada872ed6b359b78a389314c91c282e52ee6a25f8d6fa75b1c07a1881d79a",
+    ".github/workflows/codeql.yml": "6c01357bf0669bb925267d39e05dde13bf6d2dd99f54999c785c5c3d55440f63",
     ".github/workflows/dast.yml": "b18c9b46e5ae4e6ffc66f1e81498cf87d5ce64d255eab1922a6809e6fa39848e",
     ".github/workflows/go-backend.yml": "1333c1055c0dec0b1d6cf8aa4ad2339bf761dcc3c40e55f93162a727ab2fa2fc",
     ".github/workflows/sdd-validacion.yml": "19b67793fcb9c42a96085fca2e2f80f74b4c1b6e1803d6de1174c0171a2937d2",
@@ -30,7 +32,7 @@
     ".trivyignore.yaml": "9b7ce2e11777cb88df7abb488bfa8d68512f8183be69833e0d20eb8bd024f14b",
     "AGENTS.md": "d2b849925e649f6e8fe5e96d2cd4564a7d889310836acd3baf52ee912c00db42",
     "IMPACTO_TRANSVERSAL_OLEADA5.md": "8c419bff9310e23dcd936be46a140ed8071c0d5c1358ec63418c9fab5ce85296",
-    "README.md": "65ed127933dca61962a75e5bd6d29fa9bf22f0b47b047a94756270df33c54639",
+    "README.md": "c3c739738557fd4e7c59b25fee2d2a042c7c0fdd1b1878d2e1861644a2993333",
     "constitution.md": "9534c9a61f94f952ee33e935cd3aeed4bfee51b36165380c52c4a24f80c72ea2",
     "herramientas/certificacion/_explorar.py": "2ddb77eba279f55d720f6636c6d1d07e784e4d277f9408b0af0b594981d0a3af",
     "herramientas/certificacion/certificar_75.py": "497a2fcd90c80cddc0b0a7a9c67bf2d34609c188fec9c623ca08ef146d9afc65",
