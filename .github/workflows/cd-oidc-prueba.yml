@@ -9,6 +9,11 @@ name: CD prueba OIDC (solo lectura)
 # asumir el rol, y la identidad STS efectiva (cuenta y rol exactos) despues. Aprobacion humana UNIPERSONAL
 # (nexumpr): no es separacion independiente de cuatro ojos.
 #
+# Q31-E3: dos modos. `claims` (por defecto) solo verifica los claims del token (coincidencia EXACTA, incluidos
+# workflow_ref y job_workflow_ref) y sondea con GET los permisos efectivos de GITHUB_TOKEN; NO asume ningun rol
+# AWS ni necesita AWS_OIDC_PRUEBA_ROLE_ARN. `completo` ademas asume el rol de solo lectura y consulta el ASG.
+# El JWT nunca se imprime.
+#
 # Una autenticacion exitosa demuestra conectividad e identidad; NO acredita CD completo.
 # Habilitacion: variable OIDC_PRUEBA_HABILITADA=true (independiente de CD_HABILITADO, que sigue en false).
 
@@ -19,6 +24,14 @@ on:
         description: "Escribir SI para ejecutar la prueba de autenticacion de solo lectura"
         required: true
         type: string
+      modo:
+        description: "claims = solo claims y sondeo de GITHUB_TOKEN (sin AWS); completo = ademas rol RO, STS y ASG"
+        required: false
+        default: claims
+        type: choice
+        options:
+          - claims
+          - completo
 
 permissions:
   contents: read
@@ -36,8 +49,11 @@ jobs:
     environment: aws-oidc-prueba
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
+      MODO: ${{ inputs.modo }}
+      DIGEST_BINARIO_V0240: 5f058b28a25213c424a703d35459a80c441bff42156c272d42517f1ebf4035e3
       CUENTA_AWS: "713797602090"
       ROL_ESPERADO: nexum-h08i-github-oidc-prueba-ro
       AWS_OIDC_PRUEBA_ROLE_ARN: ${{ vars.AWS_OIDC_PRUEBA_ROLE_ARN }}
@@ -49,7 +65,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Validar el modo solicitado
+        run: |
+          case "$MODO" in claims|completo) ;; *) echo "MODO_INVALIDO"; exit 1 ;; esac
+
       - name: Rol de prueba esperado (nunca el de despliegue)
+        if: ${{ inputs.modo == 'completo' }}
         run: |
           test "$AWS_OIDC_PRUEBA_ROLE_ARN" = "arn:aws:iam::$CUENTA_AWS:role/$ROL_ESPERADO" || { echo "ROL_DE_PRUEBA_INESPERADO"; exit 1; }
 
@@ -62,7 +83,35 @@ jobs:
           printf '%s' "$TOKEN" | python3 herramientas/verificar_claims_oidc.py \
             --environment aws-oidc-prueba --workflow cd-oidc-prueba.yml | tee claims.txt
 
+      - name: Sondeo de permisos efectivos del token del workflow (solo GET; informa, no elude)
+        if: ${{ inputs.modo == 'claims' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 herramientas/sondear_permisos_token.py --repo "$GITHUB_REPOSITORY" \
+            --digest "$DIGEST_BINARIO_V0240" --salida sondeo-permisos.json
+
+      - name: Registrar evidencia sanitizada del modo claims (sin token)
+        if: ${{ inputs.modo == 'claims' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          datos = {
+              "prueba": "OIDC claims y permisos del token del workflow",
+              "modo": "claims",
+              "claims": open("claims.txt", encoding="utf-8").read().splitlines()[0],
+              "sondeo": json.load(open("sondeo-permisos.json", encoding="utf-8")),
+              "rol_aws_asumido": False,
+              "credenciales_permanentes": False,
+              "estado": "CLAIMS_VERIFICADOS_NO_ES_CD_COMPLETO",
+          }
+          with open("evidencia-oidc-prueba.json", "w", encoding="utf-8") as f:
+              json.dump(datos, f, indent=2, ensure_ascii=False)
+          print(json.dumps(datos, ensure_ascii=False))
+          PY
+
       - name: Autenticacion OIDC con credenciales temporales (sin claves permanentes)
+        if: ${{ inputs.modo == 'completo' }}
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_OIDC_PRUEBA_ROLE_ARN }}
@@ -71,23 +120,27 @@ jobs:
           aws-region: us-east-2
 
       - name: Comprobar la identidad AWS efectiva (cuenta y rol exactos)
+        if: ${{ inputs.modo == 'completo' }}
         run: |
           aws sts get-caller-identity --output json > identidad.json
           python3 herramientas/verificar_identidad_aws.py identidad.json \
             --cuenta "$CUENTA_AWS" --rol "$ROL_ESPERADO" --prefijo-sesion oidc-prueba-
 
       - name: Consulta de solo lectura autorizada (estado del ASG)
+        if: ${{ inputs.modo == 'completo' }}
         run: |
           aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG_NAME" \
             --query 'AutoScalingGroups[0].{min:MinSize,max:MaxSize,deseada:DesiredCapacity,instancias:length(Instances)}' \
             --output json | tee asg-lectura.json
 
       - name: Registrar evidencia sanitizada (sin token ni credenciales)
+        if: ${{ inputs.modo == 'completo' }}
         run: |
           python3 - <<'PY'
           import json
           datos = {
               "prueba": "OIDC solo lectura",
+              "modo": "completo",
               "claims": open("claims.txt", encoding="utf-8").read().splitlines()[0],
               "asg": json.load(open("asg-lectura.json", encoding="utf-8")),
               "credenciales_permanentes": False,

@@ -11,7 +11,9 @@ Reglas:
 - S3_SIN_CIFRADO: cada bucket debe tener un recurso de cifrado que lo referencie
   **dentro de su propio bloque** y con `sse_algorithm` válido.
 - S3_CIFRADO_NO_VERIFICABLE: cifrado con expresión dinámica no asociable.
-- IAM_WILDCARD: comodín `*` en Action/Resource escalar o en listas.
+- IAM_WILDCARD: comodín `*` en Action/Resource escalar o en listas. Única excepción de `Resource`:
+  el statement EXACTO de `modules/iam/oidc_prueba.tf` (ver `EXCEPCION_RESOURCE_COMODIN`); cualquier
+  otra variación, archivo o statement adicional sigue fallando; si no se puede verificar, falla cerrado.
 - FORCE_DESTROY, ACL_PUBLICA.
 - TFSTATE_RASTREADO / GIT_CHECK_FAILED: si Git no puede verificar, falla cerrado.
 
@@ -42,6 +44,139 @@ PATRON_CIDR = re.compile(
 PATRON_IAM_LISTA = re.compile(r"[\"']?(Action|Resource|actions|resources)[\"']?\s*[:=]\s*(\[[^\]]*\])", re.S)
 PATRON_IAM_ESCALAR = re.compile(r"[\"']?(Action|Resource|actions|resources)[\"']?\s*[:=]\s*[\"']\*[\"']")
 PATRON_FORCE = re.compile(r"force_destroy\s*=\s*true")
+
+# Excepcion ESTRICTA y unica a IAM_WILDCARD de `Resource`. `autoscaling:DescribeAutoScalingGroups` no admite
+# autorizacion a nivel de recurso (tabla de acciones, recursos y claves de condicion de Amazon EC2 Auto Scaling:
+# la accion no tiene tipo de recurso, por lo que solo puede concederse con Resource "*"). Se admite UNICAMENTE el
+# statement de lectura del rol de prueba OIDC: archivo exacto, Effect Allow, una sola accion, Resource "*" y
+# la condicion aws:RequestedRegion = us-east-2, sin claves adicionales ni duplicadas, dentro del recurso
+# `aws_iam_role_policy.oidc_prueba_ro` (policy = jsonencode con UN unico statement), y una sola vez por archivo.
+EXCEPCION_RESOURCE_COMODIN = {
+    "archivo": "modules/iam/oidc_prueba.tf",
+    "recurso_tipo": "aws_iam_role_policy",
+    "recurso_nombre": "oidc_prueba_ro",
+    "claves_recurso": {"count", "name", "role", "policy"},
+    "accion": "autoscaling:DescribeAutoScalingGroups",
+    "condicion": '{StringEquals={"aws:RequestedRegion"="us-east-2"}}',
+    "claves_permitidas": {"Sid", "Effect", "Action", "Resource", "Condition"},
+    "maximo": 1,
+}
+
+
+def _bloque_envolvente(texto: str, posicion: int) -> tuple[int, int] | None:
+    """Rango (inicio_de_llave, fin_de_llave) del bloque `{ ... }` mas interno que contiene `posicion`."""
+    nivel = 0
+    inicio = None
+    for i in range(posicion, -1, -1):
+        c = texto[i]
+        if c == "}":
+            nivel += 1
+        elif c == "{":
+            if nivel == 0:
+                inicio = i
+                break
+            nivel -= 1
+    if inicio is None:
+        return None
+    nivel = 0
+    for j in range(inicio, len(texto)):
+        if texto[j] == "{":
+            nivel += 1
+        elif texto[j] == "}":
+            nivel -= 1
+            if nivel == 0:
+                return inicio, j
+    return None
+
+
+def _valores_de_primer_nivel(cuerpo: str) -> dict[str, str] | None:
+    """Claves de primer nivel y su texto. None si hay claves DUPLICADAS o la estructura es ambigua."""
+    valores: dict[str, str] = {}
+    clave = None
+    profundidad = 0
+    for linea in cuerpo.splitlines():
+        if profundidad == 0:
+            m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)", linea)
+            if m:
+                clave = m.group(1)
+                if clave in valores:
+                    return None
+                valores[clave] = m.group(2)
+            elif clave and linea.strip():
+                valores[clave] += linea
+        elif clave:
+            valores[clave] += linea
+        profundidad += sum(linea.count(c) for c in "{[(") - sum(linea.count(c) for c in "}])")
+        if profundidad < 0:
+            return None
+    return valores if profundidad == 0 else None
+
+
+def _compacto(texto: str) -> str:
+    return re.sub(r"\s+", "", texto)
+
+
+def _statement_exento(texto: str, posicion: int) -> bool:
+    """True solo si el comodin pertenece al statement EXACTO, dentro del recurso EXACTO autorizado.
+
+    Exige, simultaneamente: recurso `aws_iam_role_policy.oidc_prueba_ro` con claves solo {count, name, role,
+    policy}; `policy = jsonencode({ Version, Statement = [ <un unico statement> ] })`; el statement con
+    Effect Allow, una sola accion, Resource `*` y la condicion regional, sin claves extra ni DUPLICADAS.
+    Cualquier ambiguedad o estructura distinta falla cerrado.
+    """
+    exc = EXCEPCION_RESOURCE_COMODIN
+    # 1) el recurso Terraform exacto debe contener el comodin
+    recurso_ok = False
+    for tipo, nombre, cuerpo_recurso, pos_recurso in _recursos(texto):
+        if tipo != exc["recurso_tipo"] or nombre != exc["recurso_nombre"]:
+            continue
+        inicio_cuerpo = texto.find(cuerpo_recurso, pos_recurso)
+        if inicio_cuerpo == -1 or not (inicio_cuerpo <= posicion < inicio_cuerpo + len(cuerpo_recurso)):
+            continue
+        valores_recurso = _valores_de_primer_nivel(cuerpo_recurso)
+        if (
+            valores_recurso is not None
+            and "policy" in valores_recurso
+            and set(valores_recurso) <= exc["claves_recurso"]
+        ):
+            recurso_ok = True
+        break
+    if not recurso_ok:
+        return False
+    # 2) statement -> objeto jsonencode del recurso
+    rango = _bloque_envolvente(texto, posicion)
+    if rango is None:
+        return False
+    cuerpo = texto[rango[0] + 1:rango[1]]
+    if "${" in cuerpo or "%{" in cuerpo:
+        return False
+    padre = _bloque_envolvente(texto, rango[0] - 1)
+    if padre is None:
+        return False
+    cuerpo_padre = texto[padre[0] + 1:padre[1]]
+    if "${" in cuerpo_padre or not re.search(r"policy\s*=\s*jsonencode\(\s*$", texto[:padre[0]]):
+        return False
+    valores_padre = _valores_de_primer_nivel(cuerpo_padre)
+    if valores_padre is None or set(valores_padre) != {"Version", "Statement"}:
+        return False
+    if _compacto(valores_padre["Statement"]) != "[{" + _compacto(cuerpo) + "}]":  # exactamente UN statement
+        return False
+    # 3) contenido exacto del statement
+    valores = _valores_de_primer_nivel(cuerpo)
+    if valores is None or not {"Effect", "Action", "Resource", "Condition"} <= set(valores):
+        return False
+    if not set(valores) <= exc["claves_permitidas"]:
+        return False
+    limpio = {k: _compacto(v) for k, v in valores.items()}
+    accion = exc["accion"]
+    return (
+        limpio["Effect"] == '"Allow"'
+        and limpio["Action"] in (f'["{accion}"]', f'"{accion}"')
+        and limpio["Resource"] in ('["*"]', '"*"')
+        and limpio["Condition"] == exc["condicion"]
+    )
+
+
 PATRON_ACL = re.compile(r"acl\s*=\s*\"(public-read|public-read-write|authenticated-read)\"")
 
 
@@ -200,6 +335,8 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
 
     for archivo in archivos:
         texto = _sin_comentarios(archivo.read_text(encoding="utf-8", errors="replace"))
+        exentos_usados = 0
+        es_archivo_excepcion = archivo.relative_to(raiz).as_posix() == EXCEPCION_RESOURCE_COMODIN["archivo"]
         rangos_data = _rangos_data(texto)
         docs_kms = _docs_de_kms(texto)
         for tipo, nombre, cuerpo, posicion in _recursos(texto):
@@ -228,6 +365,14 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
                     coincidencia.start(), rangos_data, docs_kms
                 ):
                     continue
+                if (
+                    coincidencia.group(1).lower() == "resource"
+                    and es_archivo_excepcion
+                    and exentos_usados < EXCEPCION_RESOURCE_COMODIN["maximo"]
+                    and _statement_exento(texto, coincidencia.start())
+                ):
+                    exentos_usados += 1
+                    continue
                 hallazgos.append({
                     "regla": "IAM_WILDCARD", "severidad": "HIGH",
                     "archivo": archivo.relative_to(raiz).as_posix(),
@@ -237,6 +382,14 @@ def analizar(raiz: Path, comprobar_git: bool = True) -> tuple[list[dict], str | 
             if coincidencia.group(1).lower() == "resource" and _en_documento_de_kms(
                 coincidencia.start(), rangos_data, docs_kms
             ):
+                continue
+            if (
+                coincidencia.group(1).lower() == "resource"
+                and es_archivo_excepcion
+                and exentos_usados < EXCEPCION_RESOURCE_COMODIN["maximo"]
+                and _statement_exento(texto, coincidencia.start())
+            ):
+                exentos_usados += 1
                 continue
             hallazgos.append({
                 "regla": "IAM_WILDCARD", "severidad": "HIGH",

@@ -141,6 +141,12 @@ variable "enable_apply_oidc_role" {
   default     = false
 }
 
+variable "enable_oidc_prueba_ro_role" {
+  description = "Instancia el rol OIDC de prueba de solo lectura (Q31-E3) y su politica de una accion; exige github_oidc_provider_arn"
+  type        = bool
+  default     = false
+}
+
 variable "apply_environment_protected" {
   description = "Afirmación externa de protección del environment aws-deploy; requiere verificación humana en GitHub y no cambia permisos AWS"
   type        = bool

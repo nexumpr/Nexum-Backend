@@ -470,6 +470,7 @@ module "iam" {
   ci_environment_protected    = var.iam_ci_environment_protected
   enable_plan_oidc_role       = var.iam_enable_plan_oidc_role
   enable_apply_oidc_role      = var.iam_enable_apply_oidc_role
+  enable_oidc_prueba_ro_role  = var.iam_enable_oidc_prueba_ro_role
   apply_environment_protected = var.iam_apply_environment_protected
 }
 
