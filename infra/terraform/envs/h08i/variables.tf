@@ -722,6 +722,12 @@ variable "iam_enable_apply_oidc_role" {
   default     = false
 }
 
+variable "iam_enable_oidc_prueba_ro_role" {
+  description = "Activa el rol OIDC de prueba de solo lectura (Q31-E3); requiere iam_github_oidc_provider_arn y Gate de apply"
+  type        = bool
+  default     = false
+}
+
 variable "iam_apply_environment_protected" {
   description = "Confirmación externa de protection del environment aws-deploy en GitHub"
   type        = bool

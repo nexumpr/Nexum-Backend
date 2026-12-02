@@ -43,6 +43,7 @@ def _claims_validos(**cambios) -> dict:
         "ref": "refs/heads/main",
         "ref_type": "branch",
         "event_name": "workflow_dispatch",
+        "workflow_ref": "nexumpr/Nexum-Backend/.github/workflows/cd-oidc-prueba.yml@refs/heads/main",
         "job_workflow_ref": "nexumpr/Nexum-Backend/.github/workflows/cd-oidc-prueba.yml@refs/heads/main",
         "exp": time.time() + 600,
     }
