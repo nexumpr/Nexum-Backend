@@ -223,6 +223,126 @@ def evaluar_medicion(ruta: Path) -> dict:
     return {"estado": "MUTACION_REAL_PASS", "motivos": [], "medicion": resumen}
 
 
+# Perfil `seguridad` (herramientas/mutacion_go.py --perfil seguridad): medicion por paquete/archivo.
+MUTANTES_VALIDOS_MINIMOS_SEGURIDAD = 60
+ESTADOS_SEGURIDAD = ESTADOS_MUTANTE | {"NO_ALCANZABLE", "EQUIVALENTE"}
+
+# Lo que el perfil NO evalua: se publica siempre para que nadie lea "backend completo mutado".
+NO_EVALUADO_SEGURIDAD = (
+    "resto de internal/application/* (analytics, goals, budgets, contributions, recurring, reminders, "
+    "notifications, export, privacy...), internal/transport/http/*_handler.go, internal/domain/{goal,"
+    "recurring,deletion,identity}, internal/application/account (E014), internal/infrastructure/cache "
+    "salvo rate_limiter.go (login_rate_limiter.go, redis_rate_limiter.go, refresh_rate_limiter.go), "
+    "internal/infrastructure/security/{issuer,audit}.go y el resto de internal/adapters/dynamo"
+)
+
+
+def _catalogo_seguridad() -> dict:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import mutacion_go  # noqa: PLC0415
+    finally:
+        sys.path.pop(0)
+    catalogo = {}
+    for objetivo in mutacion_go.objetivos_seguridad():
+        ids = {}
+        for mutante in objetivo["mutantes"]:
+            opciones = mutante[4] if len(mutante) > 4 else {}
+            ids[mutante[0]] = opciones.get("eq")
+        catalogo[objetivo["archivo"]] = ids
+    return catalogo
+
+
+def _motivos_entrada_seguridad(entrada: dict, ids_catalogo: dict) -> list[str]:
+    motivos: list[str] = []
+    archivo = str(entrada.get("archivo"))
+    if entrada.get("linea_base") is not True:
+        motivos.append(f"{archivo}:linea_base_no_verificada")
+    mutantes = entrada.get("mutantes")
+    if not isinstance(mutantes, list) or not mutantes:
+        return motivos + [f"{archivo}:mutantes_individuales_ausentes"]
+    ids = [m.get("id") for m in mutantes if isinstance(m, dict)]
+    if len(ids) != len(mutantes) or len(set(ids)) != len(ids) or set(ids) != set(ids_catalogo):
+        motivos.append(f"{archivo}:identificadores_incoherentes_con_el_catalogo")
+    por_estado: dict[str, list[dict]] = {}
+    for m in mutantes:
+        if not isinstance(m, dict) or m.get("estado") not in ESTADOS_SEGURIDAD:
+            motivos.append(f"{archivo}:estado_de_mutante_desconocido")
+            continue
+        por_estado.setdefault(m["estado"], []).append(m)
+    for m in por_estado.get("MUERTO", []):
+        if m.get("evidencia_fallo_de_prueba") is not True or m.get("rc") in (0, None):
+            motivos.append(f"{archivo}:{m.get('id')}:muerto_sin_evidencia_de_fallo_de_prueba")
+    for m in por_estado.get("EQUIVALENTE", []):
+        justificado = ids_catalogo.get(m.get("id"))
+        if not justificado or m.get("justificacion_equivalente") != justificado:
+            motivos.append(f"{archivo}:{m.get('id')}:equivalente_sin_justificacion_en_el_catalogo")
+    if por_estado.get("SUPERVIVIENTE"):
+        motivos.append(f"{archivo}:mutantes_supervivientes")
+    for estado in ("INVALIDO", "NO_APLICADO", "ERROR_INFRA", "NO_ALCANZABLE"):
+        if por_estado.get(estado):
+            motivos.append(f"{archivo}:mutantes_{estado.lower()}")
+    muertos = len(por_estado.get("MUERTO", []))
+    validos = muertos + len(por_estado.get("SUPERVIVIENTE", []))
+    if entrada.get("validos") != validos or entrada.get("muertos") != muertos:
+        motivos.append(f"{archivo}:totales_incoherentes_con_los_mutantes")
+    if entrada.get("puntuacion") != (round(muertos / validos, 4) if validos else 0.0):
+        motivos.append(f"{archivo}:puntuacion_incoherente_con_los_mutantes")
+    if entrada.get("objetivo_intacto") is not True:
+        motivos.append(f"{archivo}:objetivo_modificado_durante_la_medicion")
+    try:
+        actual = hashlib.sha256((RAIZ / archivo).read_bytes()).hexdigest()
+    except OSError:
+        actual = None
+    if entrada.get("objetivo_sha256") != actual:
+        motivos.append(f"{archivo}:objetivo_sha256_no_coincide_con_el_codigo_evaluado")
+    return motivos
+
+
+def evaluar_medicion_seguridad(ruta: Path) -> dict:
+    """Decide sobre una medicion de `mutacion_go.py --perfil seguridad --json`. Falla cerrado."""
+    try:
+        datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"estado": "BLOCKED_TECNICO_MUTACION", "motivos": ["medicion_seguridad_ausente_o_ilegible"], "medicion": None}
+    if not isinstance(datos, dict) or datos.get("perfil") != "seguridad" or not isinstance(datos.get("paquetes"), list):
+        return {"estado": "BLOCKED_TECNICO_MUTACION", "motivos": ["medicion_seguridad_invalida"], "medicion": None}
+    catalogo = _catalogo_seguridad()
+    motivos: list[str] = []
+    umbral = datos.get("umbral")
+    if not isinstance(umbral, (int, float)) or umbral < UMBRAL_MINIMO:
+        motivos.append("umbral_inferior_al_minimo")
+    entradas = [e for e in datos["paquetes"] if isinstance(e, dict)]
+    archivos = [e.get("archivo") for e in entradas]
+    if len(entradas) != len(datos["paquetes"]) or len(set(archivos)) != len(archivos) or set(archivos) != set(catalogo):
+        motivos.append("objetivos_incoherentes_con_el_catalogo")
+    for entrada in entradas:
+        if entrada.get("archivo") in catalogo:
+            motivos += _motivos_entrada_seguridad(entrada, catalogo[entrada["archivo"]])
+    validos = sum(e.get("validos", 0) for e in entradas if isinstance(e.get("validos"), int))
+    muertos = sum(e.get("muertos", 0) for e in entradas if isinstance(e.get("muertos"), int))
+    if validos < MUTANTES_VALIDOS_MINIMOS_SEGURIDAD:
+        motivos.append("mutantes_validos_insuficientes")
+    puntuacion = round(muertos / validos, 4) if validos else 0.0
+    if datos.get("validos") != validos or datos.get("muertos") != muertos or datos.get("puntuacion") != puntuacion:
+        motivos.append("totales_incoherentes_con_los_paquetes")
+    if puntuacion < UMBRAL_MINIMO:
+        motivos.append("puntuacion_inferior_al_umbral")
+    motivos = sorted(set(motivos))
+    resumen = {
+        "validos": validos,
+        "muertos": muertos,
+        "puntuacion": puntuacion,
+        "umbral": umbral,
+        "equivalentes": datos.get("equivalentes"),
+        "por_paquete": datos.get("resumen_por_paquete"),
+        "archivos_evaluados": sorted(a for a in archivos if isinstance(a, str)),
+        "no_evaluado": NO_EVALUADO_SEGURIDAD,
+    }
+    estado = "MUTACION_SEGURIDAD_FAIL" if motivos else "MUTACION_SEGURIDAD_PASS"
+    return {"estado": estado, "motivos": motivos, "medicion": resumen}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Evaluacion de mutation testing (RFC-008)")
     parser.add_argument("--json", default="", help="Ruta del reporte JSON")
@@ -230,6 +350,11 @@ def main(argv: list[str] | None = None) -> int:
         "--medicion",
         default="",
         help="JSON de `mutacion_go.py --json`; si se aporta, la decision se basa en esa medicion real",
+    )
+    parser.add_argument(
+        "--medicion-seguridad",
+        default="",
+        help="JSON de `mutacion_go.py --perfil seguridad --json`; se evalua ademas de la medicion rapida",
     )
     args = parser.parse_args(argv)
 
@@ -253,6 +378,16 @@ def main(argv: list[str] | None = None) -> int:
             "Medicion real con `go test -overlay`; no equivale a mutation testing de todos "
             "los paquetes prioritarios."
         )
+    seguridad_falla = False
+    if args.medicion_seguridad:
+        seguridad = evaluar_medicion_seguridad(Path(args.medicion_seguridad))
+        reporte["seguridad"] = seguridad
+        evaluados = (seguridad["medicion"] or {}).get("archivos_evaluados", [])
+        reporte["alcance_seguridad"] = (
+            f"Perfil seguridad: mutacion real por paquete/archivo ({len(evaluados)} archivos). "
+            "No equivale a mutation testing de todo el backend. No evaluado: " + NO_EVALUADO_SEGURIDAD
+        )
+        seguridad_falla = seguridad["estado"] != "MUTACION_SEGURIDAD_PASS"
     texto = json.dumps(reporte, ensure_ascii=False, indent=2, sort_keys=True)
     print(texto)
     if args.json:
@@ -262,6 +397,13 @@ def main(argv: list[str] | None = None) -> int:
     # Con medicion aportada, cualquier estado distinto de PASS bloquea el CI (fallo cerrado).
     if args.medicion and reporte["estado"] != "MUTACION_REAL_PASS":
         print(f"MUTACION_NO_ACREDITADA estado={reporte['estado']} motivos={reporte['motivos']}", file=sys.stderr)
+        return 1
+    if seguridad_falla:
+        print(
+            f"MUTACION_SEGURIDAD_NO_ACREDITADA estado={reporte['seguridad']['estado']} "
+            f"motivos={reporte['seguridad']['motivos']}",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

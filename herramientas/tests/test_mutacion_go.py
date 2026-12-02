@@ -25,6 +25,11 @@ class Clasificar(unittest.TestCase):
         self.assertEqual("INVALIDO", mutacion_go.clasificar(1, "FAIL\tpkg [build failed]\nundefined: x"))
         self.assertEqual("INVALIDO", mutacion_go.clasificar(1, "syntax error: unexpected }"))
 
+    def test_fallo_de_prueba_con_texto_de_compilacion_en_la_salida_es_muerto(self) -> None:
+        # El paquete compilo (hay `--- FAIL:`): mencionar `invalid`/`undefined` en un panic no lo invalida.
+        salida = "--- FAIL: TestX (0.01s)\n    msg: undefined: algo\nFAIL\tpkg"
+        self.assertEqual("MUERTO", mutacion_go.clasificar(1, salida))
+
     def test_timeout_no_es_muerto_aunque_aparezca_un_fail(self) -> None:
         salida = "panic: test timed out after 10m0s\n--- FAIL: TestLento (running)\nFAIL"
         self.assertEqual("ERROR_INFRA", mutacion_go.clasificar(1, salida))
