@@ -2718,6 +2718,10 @@ formal del riesgo residual ratificada (sin CMK). Proyeccion no oficial: 82.90 co
 solo si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28.
 
 **Drill de aislamiento Q34 (2026-12-02 02:36-02:40Z).** Con Gate AWS: `deregister-targets` de `i-0ad17d87511600372` durante
-151 s con una sola instancia sirviendo; 207/207 respuestas 200 por CloudFront, drenado 33 s, recuperacion a `healthy` en 5 s,
-0 eventos >= 500, ASG 2/2/2 intacto. Q34 pasa a PASS. Proyeccion no oficial: 84.57 conservadora (25 PASS / 8 PARTIAL / 1 FAIL)
-y 92.08 si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28. Tag y Release `v0.24.0+2736ad7c91ad` publicados.
+151 s (instancia restante sirviendo); 207 sondeos del cliente de TODA la ejecucion (base, aislamiento y recuperacion), todos 200,
+sin separar por fase; backend (consulta repetida 02:51Z, ventana 02:35-02:42Z): 253 solicitudes, todas 200, 0 >= 500, y en el
+aislamiento 183 de 186 atendidas por la instancia restante (3 en los primeros 5 s de drenado); drenado 33 s, recuperacion a
+`healthy` en 5 s, ASG 2/2/2 intacto. La parada/re-registro automaticos del script no son una garantia (umbral de 2 fallos
+acumulados, sin cobertura ante terminacion abrupta) y no se ejercitaron. Q34 pasa a PASS. Proyeccion no oficial: 84.57 conservadora
+(25 PASS / 8 PARTIAL / 1 FAIL) y 92.08 si el auditor acepta los criterios literales de Q3, Q6, Q19, Q20 y Q28. Tag y Release
+`v0.24.0+2736ad7c91ad` publicados.

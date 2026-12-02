@@ -57,7 +57,7 @@ No se introduce CMK, rotación ni reinicios solo para puntuar. **Aceptación for
 | Objetivos operativos | **RTO ≤ 30 min, RPO ≤ 15 min** | **ratificados** por el administrador el 2026-12-01 (`APRUEBO_OBJETIVOS_RTO_30MIN_RPO_15MIN_H09`); son objetivos, no mediciones |
 Evidencia primaria: salida de la ejecución del 2026-12-01 entregada por el administrador (no versionada como archivo; no existe copia en custodia) y procedimiento `DRILL_RESTORE_PITR.md`. **Limitación declarada:** `DRILL_RESTORE_PITR.md` y `MATRIZ_PROTECCION_DATOS.md` conservan el texto histórico «preparado, no ejecutado»; este documento prevalece. Las cifras (RTO ≤ 4 min 45 s, antigüedad ≈ 7 min) provienen de esa salida y no pueden recomprobarse porque la tabla temporal fue eliminada. No se compara integridad, ni se equipara la antigüedad del punto con pérdida de datos.
 
-**Drill de aislamiento (2026-12-02):** ejecutado con Gate; ver `EVIDENCIA_DRILL_AISLAMIENTO_Q34.md` (207/207 respuestas 200, drenado 33 s, recuperación 5 s). Q34 cumple el criterio literal (drill AWS + restore con Gate + RTO/RPO ratificados).
+**Drill de aislamiento (2026-12-02):** ejecutado con Gate; ver `EVIDENCIA_DRILL_AISLAMIENTO_Q34.md` (207 sondeos del cliente de toda la ejecución, todos 200; backend: 253 solicitudes en la ventana, 0 con ≥ 500; drenado 33 s, recuperación 5 s; la recuperación automática del script no es una garantía). Q34 cumple el criterio literal (drill AWS + restore con Gate + RTO/RPO ratificados).
 
 ## Q21 — Eliminación de cuenta
 
