@@ -19,30 +19,13 @@
       }
     },
     {
-      "Sid": "RefreshDelAsgBackend",
+      "Sid": "RefreshDelAsgBackendConConfiguracionDeseada",
       "Effect": "Allow",
       "Action": [
         "autoscaling:StartInstanceRefresh",
         "autoscaling:CancelInstanceRefresh"
       ],
       "Resource": "arn:aws:autoscaling:us-east-2:713797602090:autoScalingGroup:*:autoScalingGroupName/nexum-h08i-asg-backend"
-    },
-    {
-      "Sid": "ActualizarAsgBackendAcotado",
-      "Effect": "Allow",
-      "Action": "autoscaling:UpdateAutoScalingGroup",
-      "Resource": "arn:aws:autoscaling:us-east-2:713797602090:autoScalingGroup:*:autoScalingGroupName/nexum-h08i-asg-backend",
-      "Condition": {
-        "NumericLessThanEqualsIfExists": {
-          "autoscaling:MaxSize": "3"
-        },
-        "NumericGreaterThanEqualsIfExists": {
-          "autoscaling:MinSize": "2"
-        },
-        "BoolIfExists": {
-          "autoscaling:LaunchTemplateVersionSpecified": "true"
-        }
-      }
     },
     {
       "Sid": "UsarElLaunchTemplateDelBackend",
@@ -107,13 +90,19 @@
       "Condition": {
         "StringEquals": {
           "s3:x-amz-server-side-encryption": "AES256"
+        },
+        "Null": {
+          "s3:if-none-match": "false"
         }
       }
     },
     {
       "Sid": "VerificarChecksumDeSusArtefactos",
       "Effect": "Allow",
-      "Action": "s3:GetObject",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectAttributes"
+      ],
       "Resource": "arn:aws:s3:::nexum-h08i-artefactos-713797602090/releases/*"
     },
     {
