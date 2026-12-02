@@ -37,6 +37,13 @@ def evaluar(datos: dict, refresh_id: str, espera: str) -> str:
         if estado in EXITO:
             return "YA_TERMINADO"
         return "ESTADO_DESCONOCIDO"
+    if espera == "promocion":
+        # Seguimiento del refresh PROPIO de la promocion (id exacto capturado de start-instance-refresh).
+        if estado in EXITO:
+            return "PROMOCION_OK"
+        if estado in CANCELADOS or estado in ROLLBACK_OK or estado == "RollbackFailed":
+            return "PROMOCION_FALLIDA"
+        return "ESTADO_DESCONOCIDO"
     if espera == "recuperacion":
         if estado in EXITO or estado in ROLLBACK_OK:
             return "RECUPERACION_OK"
@@ -50,7 +57,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Estado de instance refresh (I-090)")
     parser.add_argument("refreshes_json", type=Path)
     parser.add_argument("--id", required=True)
-    parser.add_argument("--espera", choices=("cancelacion", "recuperacion"), required=True)
+    parser.add_argument("--espera", choices=("cancelacion", "recuperacion", "promocion"), required=True)
     parser.add_argument("--salida", type=Path, default=None)
     args = parser.parse_args(argv)
     if not args.refreshes_json.is_file():

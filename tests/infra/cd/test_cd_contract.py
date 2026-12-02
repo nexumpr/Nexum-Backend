@@ -135,9 +135,15 @@ class PromocionYAutorizacion(unittest.TestCase):
     def test_entrega_a_ec2_verificable_y_falla_cerrado(self) -> None:
         self.assertIn("ARTIFACT_BUCKET", self.texto)
         self.assertIn("ARTIFACT_DELIVERY_BLOCKED", self.texto)
-        self.assertIn("s3api put-object", self.texto)
-        self.assertIn('--if-none-match "*"', self.texto)
-        self.assertIn("decidir_publicacion_s3.py", self.texto)
+        # Q31-E3: la publicacion vive en una herramienta clasificada y probada por comportamiento
+        # (herramientas/tests/test_cd_e3_hardening.py); el workflow solo la invoca y registra la fase.
+        self.assertIn("publicar_s3_reanudable.py publicar", self.texto)
+        herramienta = _leer(RAIZ / "herramientas" / "publicar_s3_reanudable.py")
+        self.assertIn('"s3api", "put-object"', herramienta)
+        self.assertIn('"--if-none-match", "*"', herramienta)
+        self.assertIn('"--checksum-sha256"', herramienta)
+        self.assertIn('"--server-side-encryption", "AES256"', herramienta)
+        self.assertTrue((RAIZ / "herramientas" / "decidir_publicacion_s3.py").is_file())
         self.assertIn("verificar_lt_release.py", self.texto)
         self.assertIn("verificar_instancias_release.py", self.texto)
         self.assertIn("--launch-template LaunchTemplateName=\"$LT_NAME\",Version=\"$IN_LT_VERSION\"", self.texto)
@@ -247,7 +253,10 @@ class DespliegueSanoyRollback(unittest.TestCase):
     def test_rollback_seguro_ordenado(self) -> None:
         self.assertIn("if: failure()", self.texto)
         self.assertIn("SIN_MUTACION_AWS", self.texto)
-        self.assertIn(".mutado", self.texto)
+        # Q31-E3: el marcador local `.mutado` (se pierde con el runner) se sustituye por la fase del bloqueo SSM.
+        self.assertNotIn(".mutado", self.texto)
+        self.assertIn("steps.bloqueo.outcome == 'success'", self.texto)
+        self.assertIn("decidir_recuperacion.py decidir", self.texto)
         self.assertIn("LT_ANTERIOR", self.texto)
         self.assertIn('--launch-template LaunchTemplateName="$LT_NAME",Version="$LT_ANTERIOR"', self.texto)
         self.assertIn("cancel-instance-refresh", self.texto)
@@ -355,8 +364,10 @@ class VerificacionesDeCadenaDeSuministro(unittest.TestCase):
         self.assertIn('IN_DIGEST_UNIDAD', self.texto)
         self.assertIn('"$(sha256sum "$UNIDAD" | cut -d\' \' -f1)" = "$IN_DIGEST_UNIDAD"', self.texto)
         self.assertIn('releases/$IN_RELEASE_ID/nexum-backend.service', self.texto)
-        self.assertIn("--checksum-sha256", self.texto)
-        self.assertIn('--if-none-match "*"', self.texto)
+        self.assertIn('"$CLAVE_UNIDAD|release/nexum-backend.service|$IN_DIGEST_UNIDAD"', self.texto)
+        herramienta = _leer(RAIZ / "herramientas" / "publicar_s3_reanudable.py")
+        self.assertIn('"--checksum-sha256"', herramienta)
+        self.assertIn('"--if-none-match", "*"', herramienta)
 
     def test_entorno_verificado_con_las_politicas_de_rama(self) -> None:
         self.assertIn("deployment-branch-policies", self.texto)
@@ -407,8 +418,11 @@ class PromocionGradualYRecuperacion(unittest.TestCase):
         self.assertIn("role-duration-seconds: 3600", trozo)
 
     def test_exclusion_mutua_con_la_promocion_asistida_y_capacidad(self) -> None:
-        self.assertIn("PROMOCION_ASISTIDA_ACTIVA", self.texto)
-        self.assertIn("PROMOCION_ASISTIDA_EN_CURSO", self.texto)
+        # Q31-E3: el cerrojo es un parametro SSM atomico compartido; ya no hay variable booleana de GitHub.
+        self.assertNotIn("PROMOCION_ASISTIDA_ACTIVA", self.texto)
+        self.assertIn("NEXUM_BLOQUEO_PARAMETRO: /nexum/h08i/promocion/bloqueo", self.texto)
+        self.assertIn("bloqueo_promocion.py adquirir", self.texto)
+        self.assertIn("BLOQUEO_NO_ADQUIRIDO", self.texto)
         self.assertIn("REFRESH_ACTIVO_EN_CURSO", self.texto)
         self.assertIn("InProgress", self.texto)
         self.assertIn('test "$AZS" -eq 2', self.texto)
@@ -489,3 +503,45 @@ class PruebaOidcDeSoloLectura(unittest.TestCase):
             self.assertRegex(uso, r"^[\w./-]+@[0-9a-f]{40}$", uso)
         self.assertIn("ref: ${{ github.sha }}", self.texto)
         self.assertIn("cancel-in-progress: false", self.texto)
+
+
+# --- Q31-E3 -----------------------------------------------------------------------------------
+E3 = RAIZ / "sdd" / "_control" / "H09" / "CD_E3_HARDENING.md"
+HERR = RAIZ / "herramientas"
+
+
+class HardeningE3(unittest.TestCase):
+    """El CD sigue siendo complementario: bloqueo compartido, S3 clasificada, reconciliacion y recuperacion asistida."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.texto = _sin_comentarios(_leer(CD))
+
+    def test_herramientas_nuevas_existen_y_el_workflow_las_usa(self) -> None:
+        for herramienta in ("bloqueo_promocion.py", "publicar_s3_reanudable.py", "decidir_recuperacion.py",
+                            "verificar_reconciliacion_iac.py", "guardia_bloqueo.ps1"):
+            self.assertTrue((HERR / herramienta).is_file(), herramienta)
+        for uso in ("bloqueo_promocion.py adquirir", "publicar_s3_reanudable.py publicar", "decidir_recuperacion.py decidir",
+                    "decidir_recuperacion.py extraer-release", "--espera promocion"):
+            self.assertIn(uso, self.texto, uso)
+
+    def test_bloqueo_en_ssm_sin_servicios_nuevos(self) -> None:
+        codigo = _leer(HERR / "bloqueo_promocion.py")
+        self.assertIn("/nexum/h08i/promocion/bloqueo", codigo)
+        self.assertIn('"--no-overwrite"', codigo)
+        for ajeno in ("dynamodb", "put-item", "sqs", "lambda"):
+            self.assertNotIn(ajeno, codigo.lower())
+
+    def test_documento_de_hardening_con_matriz_y_limitaciones(self) -> None:
+        texto = _leer(E3)
+        for ancla in ("RECONCILIACION_PENDIENTE", "S3_PARCIAL", "ssm:PutParameter", "ssm:GetParameter", "ssm:DeleteParameter",
+                      "rollback-instance-refresh", "no se adopta", "if: failure()", "NOT_RUN", "forzar", "nexumpr",
+                      "ListBucket", "bucket policy", "attestations: read", "v0.23.0"):
+            self.assertIn(ancla, texto, ancla)
+        self.assertIn("No se declara recuperación garantizada", texto)
+        self.assertEqual(texto.count("recuperación garantizada"), 1)
+
+    def test_no_se_introduce_dependencia_de_terceros(self) -> None:
+        self.assertNotIn("LizPerz", self.texto)
+        self.assertFalse((RAIZ / "CODEOWNERS").exists())
+        self.assertFalse((RAIZ / ".github" / "CODEOWNERS").exists())

@@ -121,6 +121,28 @@ class ContratoEstatico(unittest.TestCase):
         self.assertNotIn("Copy-Item", self.plano)
 
 
+class BloqueoDePromociones(unittest.TestCase):
+    """Q31-E3: el apply mutante consulta el bloqueo compartido; el plan, las lecturas y la recuperacion no se bloquean."""
+
+    def setUp(self) -> None:
+        self.plano = _sin_bloque_comentario(PS1.read_text(encoding="utf-8"))
+
+    def test_la_guardia_de_bloqueo_va_entre_la_guardia_del_plan_y_el_apply(self) -> None:
+        self.assertLess(self.plano.index("verificar_plan_h09.py"), self.plano.index("Invoke-GuardiaBloqueo"))
+        self.assertLess(self.plano.index("Invoke-GuardiaBloqueo"), self.plano.index("terraform apply"))
+        self.assertEqual(self.plano.count("Invoke-GuardiaBloqueo"), 1)
+
+    def test_parametros_de_recuperacion_autorizada(self) -> None:
+        for parametro in ("[switch]$RecuperacionAutorizada", "[string]$Motivo", "[string]$IdBloqueo", "[string]$PerfilAws"):
+            self.assertIn(parametro, self.plano)
+        self.assertIn("-RecuperacionAutorizada:$RecuperacionAutorizada", self.plano)
+
+    def test_un_rechazo_del_bloqueo_deja_evidencia_y_no_aplica(self) -> None:
+        self.assertIn("BLOQUEO_PROMOCION_RC_", self.plano)
+        self.assertIn("if ($rcBloqueo -ne 0)", self.plano)
+        self.assertIn("NO_EJECUTADA", self.plano)
+
+
 @unittest.skipIf(PWSH is None, "pwsh no disponible en este entorno")
 class RechazoReal(unittest.TestCase):
     """Ejecuta solo los caminos previos a la guardia; nunca Terraform."""

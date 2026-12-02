@@ -127,5 +127,32 @@ class ContratoProcedimiento(unittest.TestCase):
         self.assertEqual(out.stdout.strip(), "--permitir#a.b[0]|create#--permitir#c.d[0]|create,x")
 
 
+class BloqueoDePromociones(unittest.TestCase):
+    """Q31-E3: solo el modo `aplicar` consulta el bloqueo; `plan` nunca se bloquea."""
+
+    def setUp(self) -> None:
+        self.plano = re.sub(r"<#.*?#>", "", PS1.read_text(encoding="utf-8"), flags=re.S)
+
+    def test_el_modo_plan_no_consulta_el_bloqueo(self) -> None:
+        modo_plan = self.plano[self.plano.index("if ($Modo -eq 'plan')"): self.plano.index("# --- Modo aplicar")]
+        self.assertNotIn("Invoke-GuardiaBloqueo", modo_plan)
+        self.assertNotIn("RecuperacionAutorizada", modo_plan)
+
+    def test_el_modo_aplicar_consulta_el_bloqueo_antes_del_apply(self) -> None:
+        aplicar = self.plano[self.plano.index("# --- Modo aplicar"):]
+        self.assertIn("Invoke-GuardiaBloqueo", aplicar)
+        self.assertLess(aplicar.index("Invoke-GuardiaBloqueo"), aplicar.index('terraform apply "$plan"'))
+        self.assertLess(aplicar.index("el guardia dejo de aceptar el plan"), aplicar.index("Invoke-GuardiaBloqueo"))
+        self.assertIn("if ($rcBloqueo -ne 0)", aplicar)
+
+    def test_parametros_de_recuperacion_autorizada(self) -> None:
+        for parametro in ("[switch]$RecuperacionAutorizada", "[string]$Motivo", "[string]$IdBloqueo"):
+            self.assertIn(parametro, self.plano)
+
+    def test_emite_resumen_sanitizado_para_la_reconciliacion(self) -> None:
+        self.assertIn("Escribir-ResumenPlan", self.plano)
+        self.assertIn("$log.post", self.plano)
+
+
 if __name__ == "__main__":
     unittest.main()

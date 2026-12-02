@@ -56,6 +56,20 @@
 .PARAMETER EvidenciaDir
     Directorio de evidencia (por defecto `dist/apply`).
 
+.PARAMETER IdBloqueo
+    Opcional. `run_id` del bloqueo de promocion cuando este apply forma parte de una promocion ASISTIDA que
+    ya lo adquirio (origen `asistido`). Sin el, cualquier promocion ACTIVA bloquea el apply.
+
+.PARAMETER RecuperacionAutorizada
+    Decision del propietario: el apply NO consulta el bloqueo de promociones (recuperacion). Exige `-Motivo`
+    (15+ caracteres) y deja evidencia local. Nunca libera ni modifica el bloqueo.
+
+.PARAMETER Motivo
+    Motivo de la recuperacion autorizada.
+
+.PARAMETER PerfilAws
+    Perfil AWS para consultar el bloqueo (SSM). Por defecto, el del entorno.
+
 .EXAMPLE
     pwsh -File herramientas/nexum_apply.ps1 `
         -PlanFile C:\custodia\h09.tfplan -Sha256 <SHA256> `
@@ -75,6 +89,10 @@ param(
     [string]$Region = 'us-east-2',
     [string]$EvidenciaDir = 'dist/apply',
     [ValidatePattern('^[0-9]{1,4}$')][string]$MaxCreates = '0',
+    [string]$IdBloqueo = '',
+    [switch]$RecuperacionAutorizada,
+    [string]$Motivo = '',
+    [string]$PerfilAws = '',
     # Se declara solo para poder rechazarla con un mensaje propio; nunca se usa.
     [switch]$AutoApprove,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto = @()
@@ -84,6 +102,7 @@ $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $guardia = Join-Path $raiz 'herramientas/verificar_plan_h09.py'
 $marca = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+. (Join-Path $PSScriptRoot 'guardia_bloqueo.ps1')
 
 function Fallo([string]$mensaje, [int]$codigo = 1) {
     Write-Host "ABORTADO: $mensaje"
@@ -191,6 +210,17 @@ if ($rcGuardia -ne 0) {
         -ApplyResultado 'NO_EJECUTADA' -ApplyCodigo -1 -Detalle 'GUARDIA_RECHAZO' `
         -PlanSha $shaActual -PlanBytes $bytes
     Fallo "la guardia rechazo el plan (rc=$rcGuardia)"
+}
+
+# --- 4b. Bloqueo de promociones: SOLO en el apply mutante (nunca plan, lecturas ni recuperacion) --------
+Write-Host '[1b/2] Bloqueo de promociones'
+$rcBloqueo = Invoke-GuardiaBloqueo -Raiz $raiz -Region $Region -PerfilAws $PerfilAws -IdBloqueo $IdBloqueo `
+    -RecuperacionAutorizada:$RecuperacionAutorizada -Motivo $Motivo -EvidenciaDir $EvidenciaDir
+if ($rcBloqueo -ne 0) {
+    Escribir-Evidencia -Resultado 'RECHAZADO' -GuardiaResultado 'PLAN_ACEPTADO' -GuardiaCodigo 0 `
+        -ApplyResultado 'NO_EJECUTADA' -ApplyCodigo -1 -Detalle "BLOQUEO_PROMOCION_RC_$rcBloqueo" `
+        -PlanSha $shaActual -PlanBytes $bytes
+    Fallo "bloqueo de promociones (rc=$rcBloqueo): el apply no se ejecuta"
 }
 
 # --- 5. Apply del archivo exacto, sin banderas de alcance -------------------

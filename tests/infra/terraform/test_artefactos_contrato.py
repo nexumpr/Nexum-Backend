@@ -122,9 +122,12 @@ class BucketDeArtefactos(unittest.TestCase):
         self.assertIn("artifact_object_arns = var.iam_artifact_object_arns", compacto)
 
     def test_cd_exige_sse_al_publicar(self) -> None:
+        # Q31-E3: la publicacion la hace herramientas/publicar_s3_reanudable.py (el workflow solo la invoca).
         cd = _leer(RAIZ / ".github" / "workflows" / "cd-backend.yml")
-        self.assertIn("--server-side-encryption AES256", cd)
-        self.assertIn('--if-none-match "*"', cd)
+        herramienta = _leer(RAIZ / "herramientas" / "publicar_s3_reanudable.py")
+        self.assertIn("publicar_s3_reanudable.py publicar", cd)
+        self.assertIn('"--server-side-encryption", "AES256"', herramienta)
+        self.assertIn('"--if-none-match", "*"', herramienta)
 
     def test_publicador_no_lee_no_borra_y_exige_sse(self) -> None:
         sids = re.findall(r'sid\s*=\s*"([A-Za-z]+)"', self.main)
@@ -146,11 +149,15 @@ class BucketDeArtefactos(unittest.TestCase):
 
     def test_cd_no_usa_head_object_con_el_publicador(self) -> None:
         cd = _leer(RAIZ / ".github" / "workflows" / "cd-backend.yml")
-        self.assertNotIn("head-object", cd)
+        herramienta = _leer(RAIZ / "herramientas" / "publicar_s3_reanudable.py")
+        for texto in (cd, herramienta):
+            self.assertNotIn("head-object", texto)
+            # get-object-attributes (solo Checksum) es la unica lectura admitida; get-object a secas, no.
+            self.assertNotRegex(texto, r"get-object(?!-attributes)")
         self.assertIn("ARTIFACT_PUBLISH_CONFLICT", cd)
-        self.assertIn('--if-none-match "*"', cd)
-        self.assertIn("--server-side-encryption AES256", cd)
-        self.assertIn("ChecksumSHA256", cd)
+        self.assertIn('"--if-none-match", "*"', herramienta)
+        self.assertIn('"--server-side-encryption", "AES256"', herramienta)
+        self.assertIn("ChecksumSHA256", herramienta)
 
 
 class CableadoYNombreDeterminista(unittest.TestCase):
