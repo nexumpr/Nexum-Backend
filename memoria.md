@@ -2736,3 +2736,12 @@ como dato, SLSA, unidad systemd inmutable, `ScaleInProtectedInstances=Refresh`, 
 con la promocion asistida, renovacion de credenciales para el rollback), `cd-oidc-prueba.yml` de solo lectura aislado
 (`aws-oidc-prueba` y rol RO independientes; propuestos, no creados), verificador de entorno estricto y pruebas. La aprobacion del CD es
 humana UNIPERSONAL (no cuatro ojos); el CD complementa, no sustituye, el procedimiento asistido. Q31 sigue PARTIAL; sin ejecucion de CD/OIDC.
+
+**Q31 - E3 frente A (2026-12-02).** Environment `aws-oidc-prueba` creado por el administrador (revisor unico nexumpr, `prevent_self_review=false`,
+`can_admins_bypass=false`, solo `main`; variables `AWS_OIDC_PRUEBA_ROLE_ARN` y `ASG_NAME`; `OIDC_PRUEBA_HABILITADA=false`). PR de IaC del rol
+`nexum-h08i-github-oidc-prueba-ro` (modulo iam, desactivado por defecto: `count=0`; trust con `aud` y un unico `sub` exacto; una accion
+`autoscaling:DescribeAutoScalingGroups` con `Resource *` y region us-east-2; el proveedor OIDC queda fuera del state referenciado por ARN) y
+workflow `cd-oidc-prueba.yml` con `modo` claims|completo, claims EXACTOS (`workflow_ref` y `job_workflow_ref`) y una sonda de permisos del token del
+workflow (solo GET). Sin plan/apply ni ejecucion; la allowlist del plan real queda `NOT_VERIFIED`. Hallazgo de diseno: la bucket policy de artefactos
+solo permite PutObject a runtime/publicador y ListBucket solo a `AccountFullAccessRole`: el rol de CD no podria publicar en S3 sin un cambio de la
+bucket policy (Gate).
