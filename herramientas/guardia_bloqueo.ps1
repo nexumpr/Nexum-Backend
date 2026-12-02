@@ -62,7 +62,7 @@ function Invoke-GuardiaBloqueo {
     if ($rc -eq 1) {
         Write-Host 'BLOQUEO_PROMOCION_RECHAZA: hay una promocion activa de otro titular, una reconciliacion IaC pendiente o un motivo ausente.'
         Write-Host 'Consulta: py -3 herramientas/bloqueo_promocion.py estado'
-        Write-Host 'Reconciliacion pendiente: fija el pin en la custodia, comprueba No changes con -Modo plan y ejecuta herramientas/verificar_reconciliacion_iac.py y bloqueo_promocion.py liberar.'
+        Write-Host 'Reconciliacion pendiente: fija el pin en la custodia, comprueba No changes con -Modo plan y ejecuta herramientas/verificar_reconciliacion_iac.py y bloqueo_promocion.py liberar (--run-id del titular, --refreshes-json, --confirmo-propietario nexumpr).'
         Write-Host 'Recuperacion autorizada (solo propietario): -RecuperacionAutorizada -Motivo ''<motivo>''.'
         return 1
     }

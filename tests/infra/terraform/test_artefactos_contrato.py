@@ -152,7 +152,8 @@ class BucketDeArtefactos(unittest.TestCase):
         herramienta = _leer(RAIZ / "herramientas" / "publicar_s3_reanudable.py")
         for texto in (cd, herramienta):
             self.assertNotIn("head-object", texto)
-            self.assertNotIn("get-object", texto)
+            # get-object-attributes (solo Checksum) es la unica lectura admitida; get-object a secas, no.
+            self.assertNotRegex(texto, r"get-object(?!-attributes)")
         self.assertIn("ARTIFACT_PUBLISH_CONFLICT", cd)
         self.assertIn('"--if-none-match", "*"', herramienta)
         self.assertIn('"--server-side-encryption", "AES256"', herramienta)

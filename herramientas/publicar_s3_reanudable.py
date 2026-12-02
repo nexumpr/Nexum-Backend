@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publicacion S3 inmutable, clasificada y reanudable por el propietario (Q31-E3).
+"""Publicacion S3 inmutable, clasificada y verificable por checksum (Q31-E3).
 
 Hechos de la politica del bucket de artefactos que condicionan el diseno (tratados como restricciones reales):
 
@@ -7,18 +7,19 @@ Hechos de la politica del bucket de artefactos que condicionan el diseno (tratad
 - `PutObject`/`DeleteObject` denegados salvo al publicador (solo `releases/*`, SSE AES256) y al runtime.
 - `ListBucket` denegado a todo el mundo salvo el rol de administracion.
 
-Consecuencias:
+Reglas:
 
-1. `publicar` (CD o publicador) solo puede PUBLICAR. Un 412 (`If-None-Match: *`) significa que la clave YA existe,
-   pero quien publica NO puede comprobar su contenido: falla cerrado y deja la fase `S3_PARCIAL` con los objetos
-   pendientes. Un 403/AccessDenied jamas se interpreta como inexistencia ni como "ya existe".
-2. `reanudar` es una herramienta para el PROPIETARIO: lista con la identidad de administracion (prefijo EXACTO),
-   compara tamano y ETag con el MD5 local (valido para objetos de una sola parte con SSE-S3; un ETag multiparte
-   se rechaza como prueba de identidad) y publica los pendientes con el publicador y `If-None-Match: *`.
-   Un contenido distinto se rechaza; jamas se sobrescribe ni se elimina nada.
-
-Limitacion declarada: el ETag de un objeto de una sola parte es el MD5 del contenido; MD5 detecta discrepancias
-accidentales y de integridad ordinaria, no es una prueba criptografica frente a un adversario con colisiones.
+1. `publicar` (CD) solo acepta un objeto PREEXISTENTE (HTTP 412 por `If-None-Match: *`) si PUEDE DEMOSTRAR
+   criptograficamente que es el contenido aprobado: `s3api get-object-attributes --object-attributes Checksum`
+   (ChecksumSHA256 del objeto) igual al digest aprobado, con la identidad que ejecuta la publicacion. No bastan
+   existencia, nombre, tamano, ETag/MD5 ni la palabra del operador; no existe ningun input manual que omita la
+   publicacion. Si coincide, continua; si difiere, rechaza; si la verificacion es DENEGADA o imposible (hoy lo es:
+   GetObject denegado a todo principal salvo el runtime) FALLA CERRADO en `S3_PARCIAL` y emite
+   `PERMISOS_REQUERIDOS` (accion, recurso, identidad; exige cambio de bucket policy/permisos, frente C).
+   Un 403/AccessDenied jamas se interpreta como inexistencia ni como "ya existe". Nunca sobrescribe ni elimina.
+2. `reanudar` es una AYUDA de la recuperacion ASISTIDA del propietario con verificacion LIMITADA: lista con la
+   identidad de administracion (prefijo EXACTO) y compara tamano y ETag con el MD5 local (un ETag multiparte se
+   rechaza). No es una verificacion criptografica de SHA-256 y JAMAS alimenta la aceptacion del CD.
 
 Codigos de salida: 0 completo, 1 parcial o rechazo, 3 uso incorrecto.
 """
@@ -44,6 +45,8 @@ EXISTENTE = "EXISTENTE"
 IDENTIDAD_NO_AUTORIZADA = "IDENTIDAD_NO_AUTORIZADA"
 CONFLICTO_CONCURRENTE = "CONFLICTO_CONCURRENTE"
 ERROR = "ERROR"
+VERIFICADO_SHA256 = "EXISTENTE_VERIFICADO_SHA256"
+ETIQUETA_VERIFICACION_LIMITADA = "LIMITADA_ETAG_MD5_NO_CRIPTOGRAFICA_SHA256"
 
 PATRON_CLAVE = re.compile(r"^releases/[A-Za-z0-9._+/-]{1,200}$")
 PATRON_SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -74,6 +77,42 @@ def clasificar_put(returncode: int, stderr: str) -> str:
     if "ConditionalRequestConflict" in texto or "(409)" in texto:
         return CONFLICTO_CONCURRENTE
     return ERROR
+
+
+def verificar_checksum_remoto(
+    objeto: Objeto, bucket: str, region: str, ejecutor: Ejecutor, perfil: str | None
+) -> str:
+    """Compara el ChecksumSHA256 del objeto remoto con el digest aprobado. Solo SHA-256; nada mas vale."""
+    argumentos = [
+        "s3api", "get-object-attributes", "--bucket", bucket, "--key", objeto.clave,
+        "--object-attributes", "Checksum", "--region", region, "--output", "json",
+    ]
+    r = ejecutor(argumentos, perfil)
+    texto = r.stderr or ""
+    if r.returncode != 0:
+        if "AccessDenied" in texto or "(403)" in texto or "Forbidden" in texto:
+            return "VERIFICACION_DENEGADA"  # jamas equivale a "no existe" ni a "coincide"
+        if "NoSuchKey" in texto or "(404)" in texto:
+            return "VERIFICACION_OBJETO_AUSENTE"
+        return "VERIFICACION_ERROR"
+    try:
+        remoto = ((json.loads(r.stdout or "{}") or {}).get("Checksum") or {}).get("ChecksumSHA256")
+    except ValueError:
+        return "VERIFICACION_ERROR"
+    if not remoto:
+        return "CHECKSUM_NO_DISPONIBLE"
+    return VERIFICADO_SHA256 if remoto == objeto.sha256_b64 else "DISCREPANTE_SHA256"
+
+
+def permisos_requeridos(objeto: Objeto, bucket: str) -> dict:
+    return {
+        "accion": "s3:GetObject (requerida por s3:GetObjectAttributes con Checksum)",
+        "recurso": f"arn:aws:s3:::{bucket}/{objeto.clave}",
+        "identidad": "la que ejecuta la publicacion (rol de CD nexum-h08i-github-cd-deploy)",
+        "requiere": "cambio de bucket policy y/o permisos de IAM (Gate; frente C): hoy la bucket policy deniega "
+                    "GetObject a todo principal salvo backend-runtime",
+        "resultado": "FALLA_CERRADO",
+    }
 
 
 def _aws_real(argumentos: list[str], perfil: str | None) -> "subprocess.CompletedProcess[str]":
@@ -140,39 +179,50 @@ def publicar(
     objetos: list[Objeto], bucket: str, region: str = "us-east-2", ejecutor: Ejecutor = _aws_real,
     perfil: str | None = None,
 ) -> dict:
-    """Publica en orden; se detiene en el primer objeto que no se publica."""
+    """Publica en orden; un 412 solo continua si el ChecksumSHA256 remoto es el digest aprobado."""
     problemas = validar_objetos(objetos)
     if problemas:
         return {
-            "resultado": "ENTRADA_INVALIDA", "publicados": [], "pendientes": [o.clave for o in objetos],
+            "resultado": "ENTRADA_INVALIDA", "publicados": [], "verificados_existentes": [],
+            "pendientes": [o.clave for o in objetos],
             "detalle": [{"clave": "-", "clase": p} for p in problemas], "fase_bloqueo": "S3_NO_PUBLICADO",
         }
     publicados: list[str] = []
+    verificados: list[str] = []
     detalle: list[dict] = []
     for indice, objeto in enumerate(objetos):
         clase, cuerpo = _put(objeto, bucket, region, ejecutor, perfil)
         if clase == PUBLICADO and cuerpo.get("ChecksumSHA256") != objeto.sha256_b64:
             clase = "CHECKSUM_DEVUELTO_DISTINTO"
+        if clase == EXISTENTE:
+            # 412: solo se acepta con prueba criptografica (ChecksumSHA256 == digest aprobado).
+            clase = verificar_checksum_remoto(objeto, bucket, region, ejecutor, perfil)
         detalle.append({"clave": objeto.clave, "clase": clase})
         if clase == PUBLICADO:
             publicados.append(objeto.clave)
             continue
+        if clase == VERIFICADO_SHA256:
+            verificados.append(objeto.clave)
+            continue
         pendientes = [o.clave for o in objetos[indice:]]
-        # Solo un 403 con certeza de no haber escrito nada y sin objetos publicados deja el bucket sin residuo.
-        sin_residuo = not publicados and clase == IDENTIDAD_NO_AUTORIZADA
-        return {
-            "resultado": "PARCIAL" if (publicados or not sin_residuo) else "SIN_PUBLICAR",
-            "publicados": publicados, "pendientes": pendientes, "detalle": detalle,
-            "fase_bloqueo": "S3_NO_PUBLICADO" if sin_residuo else "S3_PARCIAL",
+        # Solo un 403 con certeza de no haber escrito nada y sin objetos resueltos deja el bucket sin residuo.
+        sin_residuo = not publicados and not verificados and clase == IDENTIDAD_NO_AUTORIZADA
+        resultado = {
+            "resultado": "SIN_PUBLICAR" if sin_residuo else "PARCIAL",
+            "publicados": publicados, "verificados_existentes": verificados, "pendientes": pendientes,
+            "detalle": detalle, "fase_bloqueo": "S3_NO_PUBLICADO" if sin_residuo else "S3_PARCIAL",
         }
+        if clase == "VERIFICACION_DENEGADA":
+            resultado["PERMISOS_REQUERIDOS"] = [permisos_requeridos(objeto, bucket)]
+        return resultado
     return {
-        "resultado": "COMPLETA", "publicados": publicados, "pendientes": [], "detalle": detalle,
-        "fase_bloqueo": "S3_COMPLETA",
+        "resultado": "COMPLETA", "publicados": publicados, "verificados_existentes": verificados, "pendientes": [],
+        "detalle": detalle, "fase_bloqueo": "S3_COMPLETA",
     }
 
 
 # --------------------------------------------------------------------------------------------------
-# Reanudacion por el propietario
+# Ayuda de recuperacion ASISTIDA del propietario (verificacion LIMITADA; nunca alimenta al CD)
 # --------------------------------------------------------------------------------------------------
 def _buscar_exacto(salida: str, clave: str) -> dict | None:
     if not (salida or "").strip():
@@ -201,7 +251,7 @@ def _listar(clave: str, bucket: str, region: str, ejecutor: Ejecutor, perfil: st
 
 
 def comparar_existente(objeto: Objeto, entrada: dict) -> tuple[bool, str]:
-    """Compara el objeto remoto (Size y ETag) con el local. Rechaza cualquier duda."""
+    """Compara el objeto remoto (Size y ETag) con el local. Rechaza cualquier duda. NO es prueba de SHA-256."""
     tamano_local = objeto.archivo.stat().st_size
     if entrada.get("Size") != tamano_local:
         return False, "DISCREPANTE_TAMANO"
@@ -217,20 +267,21 @@ def reanudar(
     objetos: list[Objeto], bucket: str, region: str = "us-east-2", *, listar_ejecutor: Ejecutor = _aws_real,
     publicar_ejecutor: Ejecutor = _aws_real, perfil_listado: str | None = None, perfil_publicador: str | None = None,
 ) -> dict:
+    etiqueta = {"verificacion": ETIQUETA_VERIFICACION_LIMITADA, "alimenta_al_cd": False}
     problemas = validar_objetos(objetos)
     if problemas:
-        return {"resultado": "ENTRADA_INVALIDA", "completa": False, "detalle": [{"clave": "-", "clase": p} for p in problemas]}
+        return {"resultado": "ENTRADA_INVALIDA", "completa": False, "detalle": [{"clave": "-", "clase": p} for p in problemas], **etiqueta}
     detalle: list[dict] = []
     for objeto in objetos:
         estado, entrada = _listar(objeto.clave, bucket, region, listar_ejecutor, perfil_listado)
         if estado != "OK":
             detalle.append({"clave": objeto.clave, "clase": estado})
-            return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle}
+            return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle, **etiqueta}
         if entrada is not None:
             coincide, motivo = comparar_existente(objeto, entrada)
             detalle.append({"clave": objeto.clave, "clase": "YA_PRESENTE_COINCIDENTE" if coincide else motivo})
             if not coincide:
-                return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle}
+                return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle, **etiqueta}
             continue
         clase, cuerpo = _put(objeto, bucket, region, publicar_ejecutor, perfil_publicador)
         if clase == PUBLICADO and cuerpo.get("ChecksumSHA256") != objeto.sha256_b64:
@@ -246,10 +297,10 @@ def reanudar(
                 detalle.append({"clave": objeto.clave, "clase": "CARRERA_COINCIDENTE" if coincide else motivo})
                 if coincide:
                     continue
-                return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle}
+                return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle, **etiqueta}
         detalle.append({"clave": objeto.clave, "clase": clase})
-        return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle}
-    return {"resultado": "COMPLETA", "completa": True, "detalle": detalle, "fase_bloqueo": "S3_COMPLETA"}
+        return {"resultado": "RECHAZADA", "completa": False, "detalle": detalle, **etiqueta}
+    return {"resultado": "COMPLETA", "completa": True, "detalle": detalle, "fase_bloqueo": "S3_COMPLETA", **etiqueta}
 
 
 # --------------------------------------------------------------------------------------------------
@@ -263,15 +314,15 @@ def _objeto(texto: str) -> Objeto:
 
 
 def main(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(description="Publicacion S3 inmutable y reanudable (Q31-E3)")
+    p = argparse.ArgumentParser(description="Publicacion S3 inmutable y verificable (Q31-E3)")
     p.add_argument("--region", default="us-east-2")
     sub = p.add_subparsers(dest="comando", required=True)
-    a = sub.add_parser("publicar", help="CD o publicador: solo publica; 412/403 fallan cerrado")
+    a = sub.add_parser("publicar", help="CD: publica; un 412 solo se acepta con ChecksumSHA256 igual al digest aprobado")
     a.add_argument("--bucket", required=True)
     a.add_argument("--objeto", type=_objeto, action="append", required=True)
     a.add_argument("--perfil")
     a.add_argument("--salida", type=Path)
-    b = sub.add_parser("reanudar", help="PROPIETARIO: lista con administracion y publica los pendientes")
+    b = sub.add_parser("reanudar", help="AYUDA ASISTIDA del propietario (verificacion limitada ETag/MD5, no SHA-256; no alimenta al CD)")
     b.add_argument("--bucket", required=True)
     b.add_argument("--objeto", type=_objeto, action="append", required=True)
     b.add_argument("--perfil-listado", required=True, help="identidad de administracion (ListBucket)")

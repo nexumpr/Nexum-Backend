@@ -31,6 +31,7 @@ import argparse
 import base64
 import binascii
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -64,9 +65,42 @@ def extraer_release_lt(datos_lt: dict) -> str | None:
     return encontrados.pop() if len(encontrados) == 1 else None
 
 
+def destinos_prohibidos() -> tuple[str, ...]:
+    """Lista configurable (`NEXUM_DESTINOS_PROHIBIDOS`, versiones SemVer separadas por coma); por defecto 0.23.0."""
+    crudo = os.environ.get("NEXUM_DESTINOS_PROHIBIDOS")
+    if crudo is None:
+        return DESTINOS_PROHIBIDOS
+    return tuple(x.strip().lstrip("v") for x in crudo.split(",") if x.strip())
+
+
 def destino_prohibido(release_id: str) -> bool:
     m = PATRON_RELEASE.fullmatch(release_id or "")
-    return bool(m and m.group(1) in DESTINOS_PROHIBIDOS)
+    return bool(m and m.group(1) in destinos_prohibidos())
+
+
+def _semver(release_id: str) -> tuple[int, int, int] | None:
+    m = PATRON_RELEASE.fullmatch(release_id or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None  # type: ignore[return-value]
+
+
+def compatibilidad_release_previo(release_previo: str, release_objetivo: str) -> list[str]:
+    """Comprobaciones MECANICAS sobre el release previo deducido del estado real (UserData de la LT previa).
+
+    No prueba compatibilidad de esquema ni de API: eso es politica (contrato Android, RFC, migraciones). Solo
+    rechaza lo que no puede ser una recuperacion hacia atras valida.
+    """
+    problemas: list[str] = []
+    if destino_prohibido(release_previo):
+        problemas.append("DESTINO_DE_RECUPERACION_PROHIBIDO")
+    previo, objetivo = _semver(release_previo), _semver(release_objetivo)
+    if previo is None:
+        problemas.append("RELEASE_PREVIO_DESCONOCIDO")
+    elif objetivo is not None:
+        if release_previo == release_objetivo:
+            problemas.append("RELEASE_PREVIO_IGUAL_AL_OBJETIVO")
+        elif previo > objetivo:
+            problemas.append("RELEASE_PREVIO_POSTERIOR_AL_OBJETIVO")
+    return problemas
 
 
 def _salida(decision: str, acciones: list[str] | None = None, motivos: list[str] | None = None, **extra) -> dict:
@@ -208,6 +242,7 @@ def main(argv: list[str]) -> int:
     d.add_argument("--salida", type=Path, required=True)
     x = sub.add_parser("extraer-release", help="release que referencia una version de LT; rechaza destinos prohibidos")
     x.add_argument("lt_json", type=Path)
+    x.add_argument("--release-objetivo", default="")
     x.add_argument("--salida", type=Path)
     try:
         args = p.parse_args(argv)
@@ -220,8 +255,9 @@ def main(argv: list[str]) -> int:
         if not release:
             print("RELEASE_PREVIO_DESCONOCIDO")
             return 1
-        if destino_prohibido(release):
-            print(f"DESTINO_DE_RECUPERACION_PROHIBIDO {release}")
+        problemas = compatibilidad_release_previo(release, args.release_objetivo)
+        if problemas:
+            print(f"{' '.join(problemas)} {release}")
             return 1
         if args.salida:
             args.salida.write_text(release, encoding="utf-8")

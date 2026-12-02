@@ -8,6 +8,10 @@ Un unico parametro estandar (gratuito) `/nexum/h08i/promocion/bloqueo` actua com
 - PERSISTENCIA: el parametro sobrevive a la desaparicion del runner o de la sesion del operador. El estado
   necesario para recuperar (fase, version previa, id del refresh propio) vive aqui, no en artefactos del runner.
 - TITULARIDAD: solo el titular (`run_id`) actualiza fases, pasa a reconciliacion o libera.
+- SIN RUTA DE BORRADO PARA EL CD: SSM no tiene borrado ni escritura condicional. El rol de CD solo tendra
+  Get/Put; `liberar` y `forzar` los ejecuta unicamente el propietario con herramienta asistida, exigiendo el
+  `run_id` esperado (debe coincidir con el titular leido), ausencia de Instance Refresh activo y la confirmacion
+  `--confirmo-propietario nexumpr`. Ninguna ejecucion antigua puede eliminar el bloqueo de una promocion nueva.
 - RECONCILIACION: tras un despliegue exitoso (o recuperado) el estado pasa a RECONCILIACION_PENDIENTE y
   bloquea toda promocion y todo `apply` mutante hasta que el propietario verifique `No changes` de la IaC.
 - RECUPERACION: `forzar` es una excepcion autorizada por el propietario; nunca libera con un Instance Refresh
@@ -137,9 +141,13 @@ class Backend(ABC):
     def leer(self) -> str | None:
         """Valor actual o None si no existe. Lanza ErrorAcceso si no se puede determinar."""
 
+    def leer_versionado(self) -> tuple[str | None, int | None]:
+        """(valor, version). La version es None si el backend no la ofrece (SSM la incrementa en cada escritura)."""
+        return self.leer(), None
+
     @abstractmethod
-    def sobrescribir(self, valor: str) -> None:
-        """Reemplaza el valor existente."""
+    def sobrescribir(self, valor: str) -> int | None:
+        """Reemplaza el valor existente; devuelve la version resultante si el backend la ofrece."""
 
     @abstractmethod
     def eliminar(self) -> None:
@@ -151,6 +159,7 @@ class BackendMemoria(Backend):
 
     def __init__(self, valor: str | None = None, *, fallo_acceso: bool = False) -> None:
         self._valor = valor
+        self._version = 1
         self._cerrojo = threading.Lock()
         self.fallo_acceso = fallo_acceso
         self.escrituras = 0
@@ -165,6 +174,7 @@ class BackendMemoria(Backend):
             if self._valor is not None:
                 return False
             self._valor = valor
+            self._version = 1
             self.escrituras += 1
             return True
 
@@ -173,11 +183,18 @@ class BackendMemoria(Backend):
         with self._cerrojo:
             return self._valor
 
-    def sobrescribir(self, valor: str) -> None:
+    def leer_versionado(self) -> tuple[str | None, int | None]:
+        self._comprobar()
+        with self._cerrojo:
+            return self._valor, (self._version if self._valor is not None else None)
+
+    def sobrescribir(self, valor: str) -> int | None:
         self._comprobar()
         with self._cerrojo:
             self._valor = valor
+            self._version += 1
             self.escrituras += 1
+            return self._version
 
     def eliminar(self) -> None:
         self._comprobar()
@@ -211,8 +228,9 @@ class BackendArchivo(Backend):
         except OSError as exc:
             raise ErrorAcceso(f"no se pudo leer el archivo: {exc}") from exc
 
-    def sobrescribir(self, valor: str) -> None:
+    def sobrescribir(self, valor: str) -> int | None:
         self.ruta.write_text(valor, encoding="utf-8")
+        return None
 
     def eliminar(self) -> None:
         try:
@@ -279,23 +297,33 @@ class BackendAws(Backend):
         raise ErrorAcceso(_resumir_error(r))
 
     def leer(self) -> str | None:
+        return self.leer_versionado()[0]
+
+    def leer_versionado(self) -> tuple[str | None, int | None]:
         r = self._ejecutar(self._base("get-parameter"))
         if r.returncode == 0:
             try:
-                return json.loads(r.stdout)["Parameter"]["Value"]
-            except (ValueError, KeyError, TypeError) as exc:
+                parametro = json.loads(r.stdout)["Parameter"]
+                version = parametro.get("Version")
+                return parametro["Value"], version if isinstance(version, int) else None
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 raise ErrorAcceso("respuesta de SSM invalida") from exc
         if "ParameterNotFound" in (r.stderr or ""):
-            return None
+            return None, None
         raise ErrorAcceso(_resumir_error(r))
 
-    def sobrescribir(self, valor: str) -> None:
+    def sobrescribir(self, valor: str) -> int | None:
         argumentos = self._base("put-parameter") + [
             "--type", "String", "--tier", "Standard", "--overwrite", "--value", valor,
         ]
         r = self._ejecutar(argumentos)
         if r.returncode != 0:
             raise ErrorAcceso(_resumir_error(r))
+        try:
+            version = json.loads(r.stdout or "{}").get("Version")
+        except (ValueError, AttributeError):
+            version = None
+        return version if isinstance(version, int) else None
 
     def eliminar(self) -> None:
         r = self._ejecutar(self._base("delete-parameter"))
@@ -429,6 +457,34 @@ def _titular(backend: Backend, run_id: str, *, exigir_activa: bool = True) -> tu
     return actual, None
 
 
+def _escribir_verificado(backend: Backend, run_id: str, nuevo: dict) -> dict | None:
+    """Escritura con deteccion de clobber. Devuelve un resultado de error o None si todo fue bien.
+
+    Antes: relee y exige que el valor siga siendo del titular. Despues: relee y exige que sea EXACTAMENTE lo
+    escrito y, si SSM ofrece version, que haya subido en uno (otra escritura intercalada la incrementaria; una
+    promocion nueva reinicia la version a 1). Limitacion: SSM no tiene escritura condicional, de modo que una
+    escritura obsoleta intercalada entre la relectura previa y la escritura no puede impedirse, solo detectarse.
+    """
+    serializado = _serializar(nuevo)
+    try:
+        antes, version_previa = backend.leer_versionado()
+        try:
+            actual = json.loads(antes or "")
+        except ValueError:
+            actual = None
+        if not isinstance(actual, dict) or actual.get("run_id") != run_id:
+            return _res(False, "PERDIDA_DE_TITULARIDAD", "el valor ya no es de esta ejecucion; no se escribe")
+        version_escrita = backend.sobrescribir(serializado)
+        despues, _ = backend.leer_versionado()
+    except ErrorAcceso as exc:
+        return _res(False, "ERROR_ACCESO", str(exc))
+    if despues != serializado:
+        return _res(False, "PERDIDA_DE_TITULARIDAD", "el valor releido no coincide con lo escrito; alguien lo modifico")
+    if version_previa is not None and version_escrita is not None and version_escrita != version_previa + 1:
+        return _res(False, "PERDIDA_DE_TITULARIDAD", "la version salto: hubo otra escritura intercalada")
+    return None
+
+
 def verificar_titular(backend: Backend, run_id: str) -> dict:
     actual, error = _titular(backend, run_id)
     return error if error else _res(True, "TITULAR", bloqueo=_publico(actual))
@@ -510,17 +566,9 @@ def actualizar_fase(
     nuevo["actualizado_utc"] = ts
     if fase != origen:
         _anadir_rastro(nuevo, fase, ts)
-    try:
-        backend.sobrescribir(_serializar(nuevo))
-        verificado = backend.leer()
-    except ErrorAcceso as exc:
-        return _res(False, "ERROR_ACCESO", str(exc))
-    try:
-        relectura = json.loads(verificado or "")
-    except ValueError:
-        relectura = {}
-    if relectura.get("run_id") != run_id or relectura.get("fase") != fase:
-        return _res(False, "PERDIDA_DE_TITULARIDAD", "el valor releido no coincide; alguien lo modifico")
+    error = _escribir_verificado(backend, run_id, nuevo)
+    if error:
+        return error
     return _res(True, "FASE_ACTUALIZADA", bloqueo=_publico(nuevo))
 
 
@@ -531,10 +579,9 @@ def registrar_evento(backend: Backend, run_id: str, evento: str, ahora: Callable
     if error:
         return error
     _anadir_rastro(actual, evento, ahora())
-    try:
-        backend.sobrescribir(_serializar(actual))
-    except ErrorAcceso as exc:
-        return _res(False, "ERROR_ACCESO", str(exc))
+    error = _escribir_verificado(backend, run_id, actual)
+    if error:
+        return error
     return _res(True, "EVENTO_REGISTRADO", bloqueo=_publico(actual))
 
 
@@ -559,10 +606,9 @@ def pasar_a_reconciliacion(backend: Backend, run_id: str, ahora: Callable[[], st
         "pendiente_desde_utc": ts,
     }
     _anadir_rastro(actual, ESTADO_RECONCILIACION, ts)
-    try:
-        backend.sobrescribir(_serializar(actual))
-    except ErrorAcceso as exc:
-        return _res(False, "ERROR_ACCESO", str(exc))
+    error = _escribir_verificado(backend, run_id, actual)
+    if error:
+        return error
     return _res(True, "RECONCILIACION_PENDIENTE", bloqueo=_publico(actual))
 
 
@@ -581,29 +627,83 @@ def registrar_reconciliacion(
     )
     actual["actualizado_utc"] = ts
     _anadir_rastro(actual, "RECONCILIACION_VERIFICADA", ts, por=verificada_por)
-    try:
-        backend.sobrescribir(_serializar(actual))
-    except ErrorAcceso as exc:
-        return _res(False, "ERROR_ACCESO", str(exc))
+    error = _escribir_verificado(backend, run_id, actual)
+    if error:
+        return error
     return _res(True, "RECONCILIACION_VERIFICADA", bloqueo=_publico(actual))
 
 
-def liberar(backend: Backend, run_id: str, evidencia_dir: Path | None = None, ahora: Callable[[], str] = _ahora) -> dict:
-    actual, error = _titular(backend, run_id, exigir_activa=False)
-    if error:
-        return error
+def _comprobar_sin_refresh_activo(refreshes: Any, antiguedad_s: float) -> dict | None:
+    activos = refreshes_activos(refreshes)
+    if activos is None:
+        return _res(False, "REFRESHES_NO_VERIFICABLES", "se exige el JSON de describe-instance-refreshes")
+    if antiguedad_s > MAX_ANTIGUEDAD_REFRESHES_S:
+        return _res(False, "REFRESHES_OBSOLETOS", f"mas de {MAX_ANTIGUEDAD_REFRESHES_S} s")
+    if activos:
+        ids = [str(r.get("InstanceRefreshId", "?")) for r in activos]
+        return _res(False, "REFRESH_ACTIVO_NO_SE_LIBERA", "hay un Instance Refresh activo", refreshes_activos=ids)
+    return None
+
+
+def _eliminar_con_postverificacion(backend: Backend, crudo_leido: str) -> dict | None:
+    """Relee justo antes de borrar (el valor no debe haber cambiado) y comprueba el resultado despues.
+
+    NO es atomico: entre la relectura y `delete-parameter` hay una ventana (TOCTOU). Se acota porque solo el
+    propietario borra (el rol de CD no tiene Delete), siempre con el run_id esperado y sin refresh activo.
+    """
+    try:
+        if backend.leer() != crudo_leido:
+            return _res(False, "BLOQUEO_CAMBIO_DURANTE_LIBERACION", "el valor cambio tras leerlo; no se borra")
+        backend.eliminar()
+        restante = backend.leer()
+    except ErrorAcceso as exc:
+        return _res(False, "ERROR_ACCESO", str(exc))
+    if restante is not None:
+        return _res(False, "POSTVERIFICACION_BLOQUEO_PRESENTE", "tras borrar existe un bloqueo: revisar de inmediato")
+    return None
+
+
+def liberar(
+    backend: Backend,
+    run_id_esperado: str,
+    *,
+    confirmo_propietario: str,
+    refreshes: Any,
+    antiguedad_refreshes_s: float,
+    evidencia_dir: Path | None = None,
+    ahora: Callable[[], str] = _ahora,
+) -> dict:
+    """Liberacion SOLO del propietario (el CD no tiene ruta de borrado): run_id esperado, sin refresh activo."""
+    if confirmo_propietario != PROPIETARIO_REPOSITORIO:
+        return _res(False, "CONFIRMACION_PROPIETARIO_INVALIDA")
+    if not PATRON_RUN_ID.fullmatch(run_id_esperado or ""):
+        return _res(False, "RUN_ID_ESPERADO_OBLIGATORIO")
+    rechazo = _comprobar_sin_refresh_activo(refreshes, antiguedad_refreshes_s)
+    if rechazo:
+        return rechazo
+    try:
+        crudo, actual = _cargar(backend)
+    except ErrorAcceso as exc:
+        return _res(False, "ERROR_ACCESO", str(exc))
+    if crudo is None:
+        return _res(False, "SIN_BLOQUEO")
+    if actual is None:
+        return _res(False, "BLOQUEO_ILEGIBLE")
+    if actual.get("run_id") != run_id_esperado:
+        return _res(False, "NO_ES_TITULAR", "el run_id esperado no coincide con el titular leido", bloqueo=_publico(actual))
     if actual["estado"] == ESTADO_RECONCILIACION:
-        rec = actual.get("reconciliacion") or {}
-        if not rec.get("verificada"):
+        if not (actual.get("reconciliacion") or {}).get("verificada"):
             return _res(False, "RECONCILIACION_NO_VERIFICADA", bloqueo=_publico(actual))
     elif actual["fase"] not in FASES_LIBERABLES_SIN_RECONCILIACION:
         return _res(False, "FASE_NO_LIBERABLE", actual["fase"], bloqueo=_publico(actual))
-    try:
-        if evidencia_dir is not None:
+    if evidencia_dir is not None:
+        try:
             _guardar_evidencia(evidencia_dir, "liberar", {"liberado_utc": ahora(), "bloqueo": actual})
-        backend.eliminar()
-    except ErrorAcceso as exc:
-        return _res(False, "ERROR_ACCESO", str(exc))
+        except OSError as exc:
+            return _res(False, "ERROR_EVIDENCIA", str(exc))
+    error = _eliminar_con_postverificacion(backend, crudo)
+    if error:
+        return error
     return _res(True, "LIBERADO", bloqueo=_publico(actual))
 
 
@@ -628,6 +728,7 @@ def forzar(
     *,
     motivo: str,
     confirmo_propietario: str,
+    run_id_esperado: str,
     refreshes: Any,
     antiguedad_refreshes_s: float,
     evidencia_dir: Path,
@@ -639,20 +740,18 @@ def forzar(
         return _res(False, "CONFIRMACION_PROPIETARIO_INVALIDA")
     if len((motivo or "").strip()) < MIN_MOTIVO:
         return _res(False, "MOTIVO_REQUERIDO", f"minimo {MIN_MOTIVO} caracteres")
-    activos = refreshes_activos(refreshes)
-    if activos is None:
-        return _res(False, "REFRESHES_NO_VERIFICABLES", "se exige el JSON de describe-instance-refreshes")
-    if antiguedad_refreshes_s > MAX_ANTIGUEDAD_REFRESHES_S:
-        return _res(False, "REFRESHES_OBSOLETOS", f"mas de {MAX_ANTIGUEDAD_REFRESHES_S} s")
-    if activos:
-        ids = [str(r.get("InstanceRefreshId", "?")) for r in activos]
-        return _res(False, "REFRESH_ACTIVO_NO_SE_LIBERA", "hay un Instance Refresh activo", refreshes_activos=ids)
+    rechazo = _comprobar_sin_refresh_activo(refreshes, antiguedad_refreshes_s)
+    if rechazo:
+        return rechazo
     try:
         crudo, actual = _cargar(backend)
     except ErrorAcceso as exc:
         return _res(False, "ERROR_ACCESO", str(exc))
     if crudo is None:
         return _res(True, "SIN_BLOQUEO")
+    esperado_real = actual["run_id"] if actual is not None else "ILEGIBLE"
+    if run_id_esperado != esperado_real:
+        return _res(False, "RUN_ID_NO_COINCIDE", "se exige el run_id del titular leido (ILEGIBLE si no se puede interpretar)")
     ts = ahora()
     sin_reconciliar = bool(
         actual
@@ -672,9 +771,11 @@ def forzar(
     }
     try:
         ruta = _guardar_evidencia(evidencia_dir, "forzar", registro)
-        backend.eliminar()
-    except (ErrorAcceso, OSError) as exc:
-        return _res(False, "ERROR_ACCESO", str(exc))
+    except OSError as exc:
+        return _res(False, "ERROR_EVIDENCIA", str(exc))
+    error = _eliminar_con_postverificacion(backend, crudo)
+    if error:
+        return error
     return _res(True, "FORZADO", evidencia=str(ruta), advertencia_deriva=sin_reconciliar)
 
 
@@ -747,7 +848,9 @@ def _construir_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("pasar-a-reconciliacion")
 
-    l = sub.add_parser("liberar")
+    l = sub.add_parser("liberar", help="SOLO propietario: --run-id esperado, sin refresh activo, reconciliacion verificada")
+    l.add_argument("--confirmo-propietario", required=True)
+    l.add_argument("--refreshes-json", type=Path, required=True)
     l.add_argument("--evidencia-dir", type=Path)
 
     s = sub.add_parser("estado")
@@ -799,7 +902,7 @@ def ejecutar(args: argparse.Namespace, backend: Backend) -> dict:
         if args.salida is not None:
             args.salida.write_text(json.dumps(actual, ensure_ascii=False, indent=2), encoding="utf-8")
         return _res(True, "BLOQUEO_PRESENTE", bloqueo=actual)
-    if c == "forzar":
+    if c in ("forzar", "liberar"):
         ruta = args.refreshes_json
         if not ruta.is_file():
             return _res(False, "REFRESHES_NO_VERIFICABLES", "no existe el JSON de refreshes")
@@ -808,9 +911,14 @@ def ejecutar(args: argparse.Namespace, backend: Backend) -> dict:
         except ValueError:
             return _res(False, "REFRESHES_NO_VERIFICABLES", "JSON invalido")
         antiguedad = max(0.0, datetime.now(timezone.utc).timestamp() - ruta.stat().st_mtime)
+        if c == "liberar":
+            return liberar(
+                backend, args.run_id, confirmo_propietario=args.confirmo_propietario, refreshes=datos,
+                antiguedad_refreshes_s=antiguedad, evidencia_dir=args.evidencia_dir,
+            )
         return forzar(
-            backend, motivo=args.motivo, confirmo_propietario=args.confirmo_propietario, refreshes=datos,
-            antiguedad_refreshes_s=antiguedad, evidencia_dir=args.evidencia_dir,
+            backend, motivo=args.motivo, confirmo_propietario=args.confirmo_propietario, run_id_esperado=args.run_id,
+            refreshes=datos, antiguedad_refreshes_s=antiguedad, evidencia_dir=args.evidencia_dir,
             actor=os.environ.get("USERNAME") or os.environ.get("USER") or "",
         )
     if not args.run_id:
@@ -828,8 +936,6 @@ def ejecutar(args: argparse.Namespace, backend: Backend) -> dict:
         return registrar_evento(backend, args.run_id, args.evento)
     if c == "pasar-a-reconciliacion":
         return pasar_a_reconciliacion(backend, args.run_id)
-    if c == "liberar":
-        return liberar(backend, args.run_id, args.evidencia_dir)
     return _res(False, "COMANDO_DESCONOCIDO")
 
 

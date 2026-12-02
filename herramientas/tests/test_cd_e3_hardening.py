@@ -58,6 +58,16 @@ SECUENCIA = ("PREFLIGHT_OK", "S3_PUBLICANDO", "S3_COMPLETA", "ASG_MAX3", "ASG_LT
              "REFRESH_COMPLETADO", "VERIFICADO")
 
 
+INACTIVO = {"InstanceRefreshes": [{"InstanceRefreshId": "ffffffff-0000-0000-0000-000000000002", "Status": "Successful"}]}
+
+
+def lib(backend: bq.Backend, run: str, **kw) -> dict:
+    """Liberacion del PROPIETARIO (run_id esperado, confirmacion y refreshes sin actividad)."""
+    datos = {"confirmo_propietario": "nexumpr", "refreshes": INACTIVO, "antiguedad_refreshes_s": 10}
+    datos.update(kw)
+    return bq.liberar(backend, run, **datos)
+
+
 def avanzar(backend: bq.Backend, run: str, hasta: str) -> None:
     """Lleva el bloqueo por la secuencia valida hasta `hasta` (inclusive)."""
     for fase in SECUENCIA:
@@ -159,7 +169,7 @@ class Titularidad(unittest.TestCase):
         for r in (
             bq.actualizar_fase(self.b, "9-9", "PREFLIGHT_OK"),
             bq.pasar_a_reconciliacion(self.b, "9-9"),
-            bq.liberar(self.b, "9-9"),
+            lib(self.b, "9-9"),
             bq.verificar_titular(self.b, "9-9"),
             bq.registrar_evento(self.b, "9-9", "CANCELADO_POR_OPERADOR"),
         ):
@@ -170,7 +180,7 @@ class Titularidad(unittest.TestCase):
     def test_sin_bloqueo_nadie_es_titular(self) -> None:
         vacio = bq.BackendMemoria()
         self.assertEqual(bq.verificar_titular(vacio, "1-1")["codigo"], "SIN_BLOQUEO")
-        self.assertEqual(bq.liberar(vacio, "1-1")["codigo"], "SIN_BLOQUEO")
+        self.assertEqual(lib(vacio, "1-1")["codigo"], "SIN_BLOQUEO")
 
     def test_transiciones_invalidas(self) -> None:
         malas = [("ADQUIRIDA", "ASG_MAX3"), ("ADQUIRIDA", "S3_COMPLETA"), ("ADQUIRIDA", "VERIFICADO")]
@@ -219,21 +229,21 @@ class Titularidad(unittest.TestCase):
         # Sin mutacion: el titular libera.
         b = bq.BackendMemoria()
         adquirir(b, "1-1")
-        self.assertTrue(bq.liberar(b, "1-1")["ok"])
+        self.assertTrue(lib(b, "1-1")["ok"])
         self.assertIsNone(b.leer())
         # Con S3 parcial o con el ASG mutado: no.
         for hasta in ("S3_PUBLICANDO", "ASG_MAX3", "REFRESH_COMPLETADO", "VERIFICADO"):
             b = bq.BackendMemoria()
             adquirir(b, "1-1")
             avanzar(b, "1-1", hasta)
-            self.assertEqual(bq.liberar(b, "1-1")["codigo"], "FASE_NO_LIBERABLE", hasta)
+            self.assertEqual(lib(b, "1-1")["codigo"], "FASE_NO_LIBERABLE", hasta)
             self.assertIsNotNone(b.leer())
 
     def test_s3_completa_y_s3_no_publicado_son_liberables(self) -> None:
         b = bq.BackendMemoria()
         adquirir(b, "1-1")
         avanzar(b, "1-1", "S3_COMPLETA")
-        self.assertTrue(bq.liberar(b, "1-1")["ok"])
+        self.assertTrue(lib(b, "1-1")["ok"])
 
     def test_reconciliacion_solo_desde_verificado_o_recuperada(self) -> None:
         for hasta in ("ASG_MAX3", "REFRESH_COMPLETADO"):
@@ -274,6 +284,243 @@ class Titularidad(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------
+# Sin borrado por el CD, liberacion del propietario y deteccion de clobber
+# ----------------------------------------------------------------------------------------------
+class SinBorradoPorElCd(unittest.TestCase):
+    def test_ninguna_operacion_del_cd_elimina_el_bloqueo(self) -> None:
+        class Espia(bq.BackendMemoria):
+            borrados = 0
+
+            def eliminar(self) -> None:
+                Espia.borrados += 1
+                super().eliminar()
+
+        b = Espia()
+        adquirir(b, "1-1")
+        avanzar(b, "1-1", "VERIFICADO")
+        bq.registrar_evento(b, "1-1", "CANCELADO_POR_OPERADOR")
+        bq.verificar_titular(b, "1-1")
+        bq.pasar_a_reconciliacion(b, "1-1")
+        bq.verificar_apply(b)
+        self.assertEqual(Espia.borrados, 0)
+        # El propietario si puede (tras reconciliar), y es la unica via.
+        self.assertFalse(lib(b, "1-1")["ok"])
+        self.assertEqual(Espia.borrados, 0)
+
+    def test_una_ejecucion_antigua_no_puede_borrar_ni_escribir_en_el_bloqueo_nuevo(self) -> None:
+        b = bq.BackendMemoria()
+        adquirir(b, "1-1")
+        self.assertTrue(lib(b, "1-1")["ok"])           # el propietario libera la promocion 1
+        self.assertTrue(adquirir(b, "2-1")["ok"])      # nueva promocion
+        nuevo = b.leer()
+        for r in (lib(b, "1-1"), bq.actualizar_fase(b, "1-1", "PREFLIGHT_OK"), bq.pasar_a_reconciliacion(b, "1-1"),
+                  bq.registrar_evento(b, "1-1", "CANCELADO_POR_OPERADOR")):
+            self.assertEqual(r["codigo"], "NO_ES_TITULAR")
+        self.assertEqual(b.leer(), nuevo)
+
+    def test_liberar_exige_el_run_id_esperado_igual_al_titular(self) -> None:
+        b = bq.BackendMemoria()
+        adquirir(b, "1-1")
+        self.assertEqual(lib(b, "2-1")["codigo"], "NO_ES_TITULAR")
+        self.assertEqual(lib(b, "")["codigo"], "RUN_ID_ESPERADO_OBLIGATORIO")
+        self.assertIsNotNone(b.leer())
+
+    def test_liberar_exige_confirmacion_y_ausencia_de_refresh_activo_verificable(self) -> None:
+        b = bq.BackendMemoria()
+        adquirir(b, "1-1")
+        self.assertEqual(lib(b, "1-1", confirmo_propietario="otro")["codigo"], "CONFIRMACION_PROPIETARIO_INVALIDA")
+        self.assertEqual(lib(b, "1-1", refreshes=None)["codigo"], "REFRESHES_NO_VERIFICABLES")
+        self.assertEqual(lib(b, "1-1", antiguedad_refreshes_s=9999)["codigo"], "REFRESHES_OBSOLETOS")
+        activo = {"InstanceRefreshes": [{"InstanceRefreshId": "ffffffff-0000-0000-0000-00000000000a", "Status": "InProgress"}]}
+        self.assertEqual(lib(b, "1-1", refreshes=activo)["codigo"], "REFRESH_ACTIVO_NO_SE_LIBERA")
+        self.assertIsNotNone(b.leer())
+
+    def test_liberar_no_borra_con_la_reconciliacion_sin_verificar_ni_tras_mutar(self) -> None:
+        b = bq.BackendMemoria()
+        adquirir(b, "1-1")
+        avanzar(b, "1-1", "VERIFICADO")
+        self.assertEqual(lib(b, "1-1")["codigo"], "FASE_NO_LIBERABLE")
+        bq.pasar_a_reconciliacion(b, "1-1")
+        self.assertEqual(lib(b, "1-1")["codigo"], "RECONCILIACION_NO_VERIFICADA")
+
+    def test_la_liberacion_no_es_atomica_pero_detecta_cambios_y_verifica_despues(self) -> None:
+        class Cambia(bq.BackendMemoria):
+            lecturas = 0
+
+            def leer(self):
+                valor = super().leer()
+                Cambia.lecturas += 1
+                if Cambia.lecturas == 2:  # entre la lectura y el borrado alguien reemplazo el valor
+                    super().sobrescribir(json.dumps({**json.loads(valor), "run_id": "9-9"}))
+                    return super().leer()
+                return valor
+
+        b = Cambia()
+        adquirir(b, "1-1")
+        r = lib(b, "1-1")
+        self.assertEqual(r["codigo"], "BLOQUEO_CAMBIO_DURANTE_LIBERACION")
+        self.assertIsNotNone(b.leer())
+
+        class NoBorra(bq.BackendMemoria):
+            def eliminar(self) -> None:  # el borrado "no tuvo efecto"
+                pass
+
+        c = NoBorra()
+        adquirir(c, "1-1")
+        self.assertEqual(lib(c, "1-1")["codigo"], "POSTVERIFICACION_BLOQUEO_PRESENTE")
+
+    def test_forzar_tambien_exige_el_run_id_del_titular(self) -> None:
+        b = bq.BackendMemoria()
+        adquirir(b, "1-1")
+        d = Path(tempfile.mkdtemp(prefix="fz-"))
+        try:
+            base = {"motivo": "recuperacion autorizada tras caida del runner", "confirmo_propietario": "nexumpr",
+                    "refreshes": INACTIVO, "antiguedad_refreshes_s": 1, "evidencia_dir": d}
+            self.assertEqual(bq.forzar(b, run_id_esperado="2-1", **base)["codigo"], "RUN_ID_NO_COINCIDE")
+            self.assertIsNotNone(b.leer())
+            self.assertTrue(bq.forzar(b, run_id_esperado="1-1", **base)["ok"])
+            ilegible = bq.BackendMemoria("???")
+            self.assertEqual(bq.forzar(ilegible, run_id_esperado="1-1", **base)["codigo"], "RUN_ID_NO_COINCIDE")
+            self.assertTrue(bq.forzar(ilegible, run_id_esperado="ILEGIBLE", **base)["ok"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_no_hay_takeover_automatico(self) -> None:
+        b = bq.BackendMemoria()
+        adquirir(b, "1-1")
+        antes = b.leer()
+        for origen in ("cd", "asistido"):
+            self.assertFalse(adquirir(b, "2-1", origen=origen)["ok"])
+        self.assertEqual(b.leer(), antes)
+
+
+class DeteccionDeClobber(unittest.TestCase):
+    def test_una_escritura_intercalada_incrementa_la_version_y_se_detecta(self) -> None:
+        class Intercalada(bq.BackendMemoria):
+            def sobrescribir(self, valor: str):
+                super().sobrescribir(valor)  # otra escritura entre la relectura previa y la nuestra
+                return super().sobrescribir(valor)
+
+        b = Intercalada()
+        adquirir(b, "1-1")
+        r = bq.actualizar_fase(b, "1-1", "PREFLIGHT_OK", lt_previa="29", release_previo=RELEASE_PREVIO, max_size_previo=2)
+        self.assertEqual(r["codigo"], "PERDIDA_DE_TITULARIDAD")
+        self.assertIn("version", r["detalle"])
+
+    def test_si_el_valor_deja_de_ser_nuestro_justo_antes_de_escribir_no_se_escribe(self) -> None:
+        class Cambiado(bq.BackendMemoria):
+            def __init__(self):
+                super().__init__()
+                self.pasos = 0
+
+            def leer_versionado(self):
+                valor, version = super().leer_versionado()
+                self.pasos += 1
+                if self.pasos == 1 and valor:  # la relectura previa a escribir ve una promocion nueva
+                    nuevo = json.dumps({**json.loads(valor), "run_id": "2-1"})
+                    return nuevo, version
+                return valor, version
+
+        b = Cambiado()
+        adquirir(b, "1-1")
+        escrituras = b.escrituras
+        r = bq.actualizar_fase(b, "1-1", "PREFLIGHT_OK", lt_previa="29", release_previo=RELEASE_PREVIO, max_size_previo=2)
+        self.assertEqual(r["codigo"], "PERDIDA_DE_TITULARIDAD")
+        self.assertEqual(b.escrituras, escrituras, "no escribe si ya no es el titular")
+
+    def test_el_valor_pisado_tras_escribir_se_detecta(self) -> None:
+        class Pisado(bq.BackendMemoria):
+            def sobrescribir(self, valor: str):
+                return super().sobrescribir(json.dumps({**json.loads(valor), "run_id": "ajeno-1"}))
+
+        b = Pisado()
+        adquirir(b, "1-1")
+        for r in (bq.registrar_evento(b, "1-1", "CANCELADO_POR_OPERADOR"),):
+            self.assertEqual(r["codigo"], "PERDIDA_DE_TITULARIDAD")
+
+    def test_todas_las_escrituras_del_cd_usan_la_escritura_verificada(self) -> None:
+        codigo = (HERRAMIENTAS / "bloqueo_promocion.py").read_text(encoding="utf-8")
+        cuerpo = codigo[codigo.index("def actualizar_fase"): codigo.index("def liberar")]
+        self.assertNotIn("backend.sobrescribir", cuerpo.replace("def _escribir_verificado", ""))
+        self.assertEqual(cuerpo.count("_escribir_verificado(backend"), 4)
+
+    def test_el_backend_aws_expone_la_version_de_ssm(self) -> None:
+        respuestas = [
+            (0, json.dumps({"Parameter": {"Value": "{}", "Version": 4}}), ""),
+            (0, json.dumps({"Version": 5, "Tier": "Standard"}), ""),
+        ]
+
+        def ejecutor(argumentos):
+            rc, out, err = respuestas.pop(0)
+            return subprocess.CompletedProcess(argumentos, rc, out, err)
+
+        b = bq.BackendAws(ejecutor=ejecutor)
+        self.assertEqual(b.leer_versionado(), ("{}", 4))
+        self.assertEqual(b.sobrescribir("{}"), 5)
+
+
+# ----------------------------------------------------------------------------------------------
+# Release previo deducido del estado real (sin fijar ninguna version como unica valida)
+# ----------------------------------------------------------------------------------------------
+class ReleasePrevioDeducido(unittest.TestCase):
+    OBJETIVO = "v0.30.0+0123456789ab"
+
+    def test_otras_releases_distintas_de_la_prohibida_se_aceptan(self) -> None:
+        for previo in ("v0.22.1+abcdef012345", "v0.24.0+abcdef012345", "v0.29.9+abcdef012345", "v0.23.1+abcdef012345"):
+            self.assertEqual(dec.compatibilidad_release_previo(previo, self.OBJETIVO), [], previo)
+
+    def test_la_prohibida_es_configurable_y_ninguna_otra_queda_fijada(self) -> None:
+        self.assertEqual(dec.destinos_prohibidos(), ("0.23.0",))
+        previo = "v0.23.0+abcdef012345"
+        self.assertIn("DESTINO_DE_RECUPERACION_PROHIBIDO", dec.compatibilidad_release_previo(previo, self.OBJETIVO))
+        anterior = os.environ.get("NEXUM_DESTINOS_PROHIBIDOS")
+        try:
+            os.environ["NEXUM_DESTINOS_PROHIBIDOS"] = "0.23.0, v0.22.5"
+            self.assertTrue(dec.destino_prohibido("v0.22.5+abcdef012345"))
+            self.assertTrue(dec.destino_prohibido(previo))
+            self.assertFalse(dec.destino_prohibido("v0.24.0+abcdef012345"))
+            os.environ["NEXUM_DESTINOS_PROHIBIDOS"] = ""
+            self.assertFalse(dec.destino_prohibido(previo))
+        finally:
+            if anterior is None:
+                os.environ.pop("NEXUM_DESTINOS_PROHIBIDOS", None)
+            else:
+                os.environ["NEXUM_DESTINOS_PROHIBIDOS"] = anterior
+
+    def test_previo_igual_o_posterior_al_objetivo_o_desconocido_se_rechaza(self) -> None:
+        self.assertIn("RELEASE_PREVIO_IGUAL_AL_OBJETIVO", dec.compatibilidad_release_previo(self.OBJETIVO, self.OBJETIVO))
+        self.assertIn("RELEASE_PREVIO_POSTERIOR_AL_OBJETIVO", dec.compatibilidad_release_previo("v0.31.0+abcdef012345", self.OBJETIVO))
+        self.assertIn("RELEASE_PREVIO_DESCONOCIDO", dec.compatibilidad_release_previo("", self.OBJETIVO))
+
+    def test_la_decision_acepta_otro_previo_y_rechaza_solo_el_prohibido(self) -> None:
+        for previo, esperado in (("v0.22.1+abcdef012345", "RECUPERAR"), ("v0.23.0+abcdef012345", "REQUIERE_PROPIETARIO")):
+            d = dec.decidir(bloqueo_en("REFRESH_COMPLETADO", release_previo=previo), refreshes(), asg("30", 3, ("30", "30")))
+            self.assertEqual(d["decision"], esperado, previo)
+
+    def test_cli_extraer_release_con_objetivo(self) -> None:
+        d = Path(tempfile.mkdtemp(prefix="lt2-"))
+        try:
+            casos = (("v0.22.1+abcdef012345", 0), ("v0.23.0+abcdef012345", 1), ("v0.31.0+abcdef012345", 1))
+            for release, esperado in casos:
+                ruta = d / "lt.json"
+                ruta.write_text(json.dumps(ReleasePrevioDelLaunchTemplate.lt(release)), encoding="utf-8")
+                r = subprocess.run([sys.executable, str(HERRAMIENTAS / "decidir_recuperacion.py"), "extraer-release", str(ruta),
+                                    "--release-objetivo", self.OBJETIVO], capture_output=True, text=True)
+                self.assertEqual(r.returncode, esperado, (release, r.stdout))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_ningun_codigo_ni_documento_fija_una_release_como_unica_valida(self) -> None:
+        archivos = [CD, HERRAMIENTAS / "bloqueo_promocion.py", HERRAMIENTAS / "decidir_recuperacion.py",
+                    HERRAMIENTAS / "publicar_s3_reanudable.py", HERRAMIENTAS / "verificar_reconciliacion_iac.py",
+                    HERRAMIENTAS / "guardia_bloqueo.ps1", RAIZ / "sdd" / "_control" / "H09" / "CD_E3_HARDENING.md"]
+        for ruta in archivos:
+            texto = ruta.read_text(encoding="utf-8")
+            self.assertNotIn("0.24.0", texto, ruta.name)
+            self.assertNotRegex(texto, r"referencia (de recuperaci\w+ )?vigente es v?\d", ruta.name)
+
+
+# ----------------------------------------------------------------------------------------------
 # Reconciliacion IaC
 # ----------------------------------------------------------------------------------------------
 class ReconciliacionIac(unittest.TestCase):
@@ -294,18 +541,18 @@ class ReconciliacionIac(unittest.TestCase):
         return json.dumps(d)
 
     def test_sin_reconciliacion_verificada_no_se_libera(self) -> None:
-        self.assertEqual(bq.liberar(self.b, "1-1")["codigo"], "RECONCILIACION_NO_VERIFICADA")
+        self.assertEqual(lib(self.b, "1-1")["codigo"], "RECONCILIACION_NO_VERIFICADA")
 
     def test_flujo_completo_habilita_liberar_y_una_nueva_promocion(self) -> None:
         r = self._verificar(self._json())
         self.assertTrue(r["ok"], r)
-        self.assertTrue(bq.liberar(self.b, "1-1")["ok"])
+        self.assertTrue(lib(self.b, "1-1")["ok"])
         self.assertTrue(adquirir(self.b, "2-1")["ok"])
 
     def test_resumen_con_cambios_se_rechaza(self) -> None:
         r = self._verificar(self._json(sin_cambios=False, change=1))
         self.assertEqual(r["codigo"], "RESUMEN_RECHAZADO")
-        self.assertEqual(bq.liberar(self.b, "1-1")["codigo"], "RECONCILIACION_NO_VERIFICADA")
+        self.assertEqual(lib(self.b, "1-1")["codigo"], "RECONCILIACION_NO_VERIFICADA")
 
     def test_un_no_changes_anterior_al_despliegue_no_vale(self) -> None:
         r = self._verificar(self._json(generado_utc="2026-12-02T09:00:00Z"))
@@ -362,6 +609,7 @@ class ForzarRecuperacion(unittest.TestCase):
         datos = {
             "motivo": "el runner desaparecio y ya se restauro la capacidad a mano", "confirmo_propietario": "nexumpr",
             "refreshes": self.INACTIVO, "antiguedad_refreshes_s": 10, "evidencia_dir": self.dir,
+            "run_id_esperado": "1-1",
         }
         datos.update(kw)
         return bq.forzar(self.b, **datos)
@@ -411,7 +659,7 @@ class ForzarRecuperacion(unittest.TestCase):
                         str(archivo), "--run-id", "1-1", "adquirir", "--propietario", "nexumpr", "--origen", "cd",
                         "--release-id", RELEASE, "--lt-objetivo", "30"], check=True, capture_output=True)
         base = [sys.executable, str(HERRAMIENTAS / "bloqueo_promocion.py"), "--backend", "archivo", "--archivo", str(archivo),
-                "forzar", "--motivo", "recuperacion autorizada tras caida del runner", "--confirmo-propietario", "nexumpr",
+                "--run-id", "1-1", "forzar", "--motivo", "recuperacion autorizada tras caida del runner", "--confirmo-propietario", "nexumpr",
                 "--evidencia-dir", str(self.dir / "ev")]
         sin = subprocess.run(base + ["--refreshes-json", str(self.dir / "no-existe.json")], capture_output=True, text=True)
         self.assertEqual(sin.returncode, 1)
@@ -570,7 +818,13 @@ class CliBloqueo(unittest.TestCase):
         self.assertEqual(self._cli("estado", "--salida", str(salida)).returncode, 0)
         self.assertEqual(json.loads(salida.read_text(encoding="utf-8"))["run_id"], "1-1")
         self.assertEqual(self._cli("actualizar-fase", "--fase", "VERIFICADO").returncode, 1)
-        self.assertEqual(self._cli("liberar").returncode, 0)
+        refrescos = self.dir / "refreshes.json"
+        refrescos.write_text(json.dumps(INACTIVO), encoding="utf-8")
+        liberar = ("liberar", "--confirmo-propietario", "nexumpr", "--refreshes-json", str(refrescos))
+        self.assertEqual(self._cli(*liberar, run="2-1").returncode, 1, "run_id esperado distinto del titular")
+        self.assertTrue(self.archivo.exists())
+        self.assertEqual(self._cli("liberar", "--confirmo-propietario", "otro", "--refreshes-json", str(refrescos)).returncode, 1)
+        self.assertEqual(self._cli(*liberar).returncode, 0)
         self.assertFalse(self.archivo.exists())
 
     def test_error_de_acceso_devuelve_2(self) -> None:
@@ -584,8 +838,12 @@ class CliBloqueo(unittest.TestCase):
         self.assertEqual(self._cli("comando-inexistente").returncode, 3)
 
     def test_sin_run_id_las_operaciones_del_titular_se_rechazan(self) -> None:
-        r = self._cli("liberar", run="")
+        refrescos = self.dir / "refreshes.json"
+        refrescos.write_text(json.dumps(INACTIVO), encoding="utf-8")
+        r = self._cli("liberar", "--confirmo-propietario", "nexumpr", "--refreshes-json", str(refrescos), run="")
         self.assertEqual(r.returncode, 1)
+        self.assertIn("RUN_ID_ESPERADO_OBLIGATORIO", r.stdout)
+        r = self._cli("pasar-a-reconciliacion", run="")
         self.assertIn("RUN_ID_OBLIGATORIO", r.stdout)
 
 
@@ -629,11 +887,20 @@ class ClasificacionDePut(unittest.TestCase):
 
 
 class PublicacionS3(FixtureS3):
-    def _publicar(self, comportamiento) -> dict:
+    DENEGADO = "An error occurred (AccessDenied) when calling the GetObjectAttributes operation: Access Denied"
+
+    def attrs(self, objeto: s3.Objeto, checksum="__ok__"):
+        valor = objeto.sha256_b64 if checksum == "__ok__" else checksum
+        cuerpo = {"Checksum": {"ChecksumSHA256": valor}} if valor else {"ETag": "abc", "ObjectSize": 1}
+        return self.cp(0, json.dumps(cuerpo))
+
+    def _publicar(self, comportamiento, verificar=None) -> dict:
         def ejecutor(args, perfil):
             self.llamadas.append((args, perfil))
             clave = args[args.index("--key") + 1]
             objeto = next(o for o in self.objetos if o.clave == clave)
+            if args[1] == "get-object-attributes":
+                return (verificar or (lambda o: self.cp(1, "", self.DENEGADO)))(objeto)
             return comportamiento(objeto)
 
         return s3.publicar(self.objetos, "bucket-prueba", ejecutor=ejecutor)
@@ -664,13 +931,66 @@ class PublicacionS3(FixtureS3):
         self.assertEqual(r["fase_bloqueo"], "S3_PARCIAL")
         self.assertEqual(r["publicados"], [self.objetos[0].clave])
         self.assertEqual(r["pendientes"], [self.objetos[1].clave])
+        self.assertEqual(r["detalle"][1]["clase"], "VERIFICACION_DENEGADA")
 
     def test_412_en_el_primero_deja_ambos_pendientes_y_no_intenta_el_segundo(self) -> None:
         r = self._publicar(lambda o: self.cp(1, "", "An error occurred (PreconditionFailed)"))
         self.assertEqual(r["fase_bloqueo"], "S3_PARCIAL")
         self.assertEqual(r["pendientes"], [o.clave for o in self.objetos])
-        self.assertEqual(len(self.llamadas), 1)
-        self.assertEqual(r["detalle"][0]["clase"], s3.EXISTENTE)
+        self.assertEqual(len(self.llamadas), 2, "un put y la verificacion del 412; no se intenta el segundo objeto")
+        self.assertEqual(r["detalle"][0]["clase"], "VERIFICACION_DENEGADA")
+        permisos = r["PERMISOS_REQUERIDOS"][0]
+        self.assertIn("s3:GetObject", permisos["accion"])
+        self.assertIn(self.objetos[0].clave, permisos["recurso"])
+        self.assertIn("cd-deploy", permisos["identidad"])
+        self.assertIn("frente C", permisos["requiere"])
+        self.assertEqual(permisos["resultado"], "FALLA_CERRADO")
+
+    def test_412_coincidente_por_checksum_continua_con_el_objeto_pendiente(self) -> None:
+        def comportamiento(o):
+            return self.cp(1, "", "An error occurred (PreconditionFailed)") if o.clave.endswith("arm64") else self.ok_put(o)
+
+        r = self._publicar(comportamiento, verificar=lambda o: self.attrs(o))
+        self.assertEqual(r["resultado"], "COMPLETA")
+        self.assertEqual(r["fase_bloqueo"], "S3_COMPLETA")
+        self.assertEqual(r["verificados_existentes"], [self.objetos[0].clave])
+        self.assertEqual(r["publicados"], [self.objetos[1].clave])
+        self.assertNotIn("PERMISOS_REQUERIDOS", r)
+
+    def test_412_con_checksum_discrepante_se_rechaza(self) -> None:
+        r = self._publicar(lambda o: self.cp(1, "", "PreconditionFailed"), verificar=lambda o: self.attrs(o, "AAAA"))
+        self.assertEqual(r["detalle"][0]["clase"], "DISCREPANTE_SHA256")
+        self.assertEqual(r["fase_bloqueo"], "S3_PARCIAL")
+        self.assertEqual(r["pendientes"], [o.clave for o in self.objetos])
+        self.assertNotIn("PERMISOS_REQUERIDOS", r)
+
+    def test_412_solo_con_etag_o_tamano_no_basta(self) -> None:
+        r = self._publicar(lambda o: self.cp(1, "", "PreconditionFailed"), verificar=lambda o: self.attrs(o, None))
+        self.assertEqual(r["detalle"][0]["clase"], "CHECKSUM_NO_DISPONIBLE")
+        self.assertNotEqual(r["resultado"], "COMPLETA")
+
+    def test_412_con_verificacion_imposible_falla_cerrado(self) -> None:
+        for err, esperado in (("An error occurred (NoSuchKey)", "VERIFICACION_OBJETO_AUSENTE"), ("boom", "VERIFICACION_ERROR")):
+            r = self._publicar(lambda o: self.cp(1, "", "PreconditionFailed"), verificar=lambda o, e=err: self.cp(1, "", e))
+            self.assertEqual(r["detalle"][0]["clase"], esperado)
+            self.assertEqual(r["fase_bloqueo"], "S3_PARCIAL")
+
+    def test_la_verificacion_pide_solo_checksum_y_nunca_lista_ni_borra(self) -> None:
+        self._publicar(lambda o: self.cp(1, "", "PreconditionFailed"))
+        verificacion = [a for a, _ in self.llamadas if a[1] == "get-object-attributes"][0]
+        self.assertEqual(verificacion[verificacion.index("--object-attributes") + 1], "Checksum")
+        for args, _ in self.llamadas:
+            self.assertNotIn("list-objects-v2", args)
+            self.assertNotIn("delete-object", args)
+            self.assertNotIn("head-object", args)
+
+    def test_no_existe_ninguna_via_manual_para_omitir_la_publicacion(self) -> None:
+        ayuda = subprocess.run([sys.executable, str(HERRAMIENTAS / "publicar_s3_reanudable.py"), "publicar", "--help"],
+                               capture_output=True, text=True).stdout
+        for omitir in ("omitir", "ya-publicado", "preverificado", "skip"):
+            self.assertNotIn(omitir, ayuda.lower())
+        codigo = (HERRAMIENTAS / "publicar_s3_reanudable.py").read_text(encoding="utf-8")
+        self.assertNotIn("PREVERIFICADO", codigo)
 
     def test_403_no_se_interpreta_como_inexistencia_ni_como_existente(self) -> None:
         r = self._publicar(lambda o: self.cp(1, "", "An error occurred (AccessDenied) when calling the PutObject operation: Access Denied"))
@@ -745,6 +1065,18 @@ class ReanudacionS3(FixtureS3):
             else:
                 self.assertEqual(perfil, "publicador")
                 self.assertEqual(args[args.index("--if-none-match") + 1], "*")
+
+    def test_la_reanudacion_se_etiqueta_como_verificacion_limitada_y_no_alimenta_al_cd(self) -> None:
+        r = self._reanudar({o.clave: self._remoto(o) for o in self.objetos})
+        self.assertEqual(r["verificacion"], s3.ETIQUETA_VERIFICACION_LIMITADA)
+        self.assertIn("NO_CRIPTOGRAFICA", r["verificacion"])
+        self.assertIs(r["alimenta_al_cd"], False)
+        rechazada = self._reanudar({}, listado_rc=1, listado_err="AccessDenied")
+        self.assertIs(rechazada["alimenta_al_cd"], False)
+        # El flujo del CD no usa nunca la reanudacion ni el listado.
+        cd = (RAIZ / ".github" / "workflows" / "cd-backend.yml").read_text(encoding="utf-8")
+        self.assertNotIn("reanudar", "\n".join(l for l in cd.splitlines() if not l.lstrip().startswith("#")))
+        self.assertNotIn("list-objects", cd)
 
     def test_todos_coincidentes_no_publica_nada(self) -> None:
         existentes = {o.clave: self._remoto(o) for o in self.objetos}
@@ -835,10 +1167,10 @@ class ReanudacionS3(FixtureS3):
         adquirir(b, "1-1")
         avanzar(b, "1-1", "S3_PUBLICANDO")
         bq.actualizar_fase(b, "1-1", "S3_PARCIAL", pendientes=["releases/x/b"])
-        self.assertEqual(bq.liberar(b, "1-1")["codigo"], "FASE_NO_LIBERABLE")
+        self.assertEqual(lib(b, "1-1")["codigo"], "FASE_NO_LIBERABLE")
         self.assertTrue(bq.actualizar_fase(b, "1-1", "S3_COMPLETA")["ok"])
         self.assertEqual(json.loads(b.leer())["pendientes_s3"], [])
-        self.assertTrue(bq.liberar(b, "1-1")["ok"])
+        self.assertTrue(lib(b, "1-1")["ok"])
 
 
 # ----------------------------------------------------------------------------------------------
@@ -1216,30 +1548,31 @@ class WorkflowRollbackCondicionado(unittest.TestCase):
         for accion in ("update-auto-scaling-group", "start-instance-refresh", "cancel-instance-refresh", "s3api"):
             self.assertNotIn(accion, paso["run"])
 
-    def test_s3_ya_publicado_es_opcional_falso_por_defecto_y_omite_solo_la_publicacion(self) -> None:
-        entradas = yaml.safe_load(self.crudo)[True if True in yaml.safe_load(self.crudo) else "on"]["workflow_dispatch"]["inputs"]
-        entrada = entradas["s3_ya_publicado"]
-        self.assertIs(entrada["default"], False)
-        self.assertIs(entrada["required"], False)
-        self.assertEqual(entrada["type"], "boolean")
+    def test_no_hay_input_ni_fase_para_omitir_la_publicacion_s3(self) -> None:
+        datos = yaml.safe_load(self.crudo)
+        entradas = datos.get("on", datos.get(True))["workflow_dispatch"]["inputs"]
+        for nombre in entradas:
+            self.assertNotIn("s3", nombre.lower(), nombre)
+            self.assertNotIn("publicado", nombre.lower(), nombre)
+        self.assertNotIn("S3_PREVERIFICADO", self.crudo)
+        self.assertNotIn("S3_YA_PUBLICADO", self.crudo)
         run = self.pasos[_indice(self.pasos, "Publicar binario y unidad")]["run"]
-        self.assertIn('[ "$IN_S3_YA_PUBLICADO" = "true" ]', run)
-        omision = run[run.index('[ "$IN_S3_YA_PUBLICADO"'): run.index("RC=0")]
-        self.assertIn("--fase S3_COMPLETA", omision)
-        self.assertIn("S3_PREVERIFICADO_POR_PROPIETARIO", omision)
-        self.assertNotIn("update-auto-scaling-group", omision)
-        self.assertLess(run.index("--fase S3_PUBLICANDO"), run.index('[ "$IN_S3_YA_PUBLICADO"'))
-        # La omision no relaja ninguna otra comprobacion: LT con el release y digest siguen siendo obligatorios.
-        self.assertLess(_indice(self.pasos, "Verificar release en el Launch Template"), _indice(self.pasos, "Publicar binario y unidad"))
-        self.assertIn("verificar_instancias_release.py", self.texto)
+        self.assertNotIn("exit 0", run)
+        self.assertIn("PERMISOS_REQUERIDOS", run)
+        self.assertIn("publicar_s3_reanudable.py publicar", run)
+        self.assertNotIn("reanudar", run)
 
-    def test_el_evento_de_s3_preverificado_es_registrable(self) -> None:
-        b = bq.BackendMemoria()
-        adquirir(b, "1-1")
-        avanzar(b, "1-1", "S3_PUBLICANDO")
-        self.assertTrue(bq.actualizar_fase(b, "1-1", "S3_COMPLETA")["ok"])
-        self.assertTrue(bq.registrar_evento(b, "1-1", "S3_PREVERIFICADO_POR_PROPIETARIO")["ok"])
-        self.assertEqual(bq.registrar_evento(b, "1-1", "minusculas")["codigo"], "EVENTO_INVALIDO")
+    def test_el_cd_no_tiene_ruta_de_borrado_ni_de_liberacion_del_bloqueo(self) -> None:
+        for prohibido in ("delete-parameter", "bloqueo_promocion.py liberar", " liberar", "forzar", "eliminar"):
+            self.assertNotIn(prohibido, self.texto, prohibido)
+        # Tampoco en los pasos de recuperacion: el bloqueo se conserva y lo libera el propietario.
+        rollback = self.pasos[_indice(self.pasos, "Rollback seguro")]["run"]
+        self.assertIn("BLOQUEO_CONSERVADO", rollback)
+
+    def test_el_cd_solo_necesita_get_y_put_sobre_ssm(self) -> None:
+        usados = set(re.findall(r"bloqueo_promocion\.py (?:--\S+ \S+ )*([a-z-]+)", self.texto))
+        self.assertTrue(usados <= {"adquirir", "verificar-titular", "actualizar-fase", "estado", "pasar-a-reconciliacion",
+                                   "registrar-evento"}, usados)
 
     def test_sin_variable_booleana_ni_marcadores_de_aprobacion(self) -> None:
         self.assertNotIn("PROMOCION_ASISTIDA_ACTIVA", self.texto)

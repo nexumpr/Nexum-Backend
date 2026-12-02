@@ -63,11 +63,6 @@ on:
         description: "Escribir SI para confirmar el despliegue manual"
         required: true
         type: string
-      s3_ya_publicado:
-        description: "true solo si el propietario ya publico y verifico los objetos S3 del release (flujo asistido); el CD no los publica"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -231,7 +226,6 @@ jobs:
       IN_DIGEST_UNIDAD: ${{ inputs.sha256_unidad }}
       IN_LT_VERSION: ${{ inputs.lt_version }}
       IN_LT_PREVIA: ${{ inputs.lt_version_previa }}
-      IN_S3_YA_PUBLICADO: ${{ inputs.s3_ya_publicado }}
       CUENTA_AWS: "713797602090"
       ROL_ESPERADO: nexum-h08i-github-cd-deploy
       AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -310,7 +304,7 @@ jobs:
           # no es destino de recuperacion automatica: si fuera el previo, el CD no empieza a mutar.
           aws ec2 describe-launch-template-versions \
             --launch-template-name "$LT_NAME" --versions "$LT_ANTERIOR" > lt-previa.json
-          RELEASE_PREVIO=$(python3 herramientas/decidir_recuperacion.py extraer-release lt-previa.json)
+          RELEASE_PREVIO=$(python3 herramientas/decidir_recuperacion.py extraer-release lt-previa.json --release-objetivo "$IN_RELEASE_ID")
           echo "release_previo=$RELEASE_PREVIO"
           python3 herramientas/bloqueo_promocion.py actualizar-fase --fase PREFLIGHT_OK \
             --lt-previa "$LT_ANTERIOR" --release-previo "$RELEASE_PREVIO" --max-size-previo "$MAX_ANTERIOR"
@@ -343,19 +337,11 @@ jobs:
           CLAVE_UNIDAD="releases/$IN_RELEASE_ID/nexum-backend.service"
           python3 herramientas/bloqueo_promocion.py actualizar-fase --fase S3_PUBLICANDO \
             --pendientes "$CLAVE,$CLAVE_UNIDAD"
-          if [ "$IN_S3_YA_PUBLICADO" = "true" ]; then
-            # Flujo asistido: el propietario publico y verifico los objetos con su identidad (publicar_s3_reanudable.py
-            # reanudar). El CD no puede listar ni leer (bucket policy): no verifica S3; la integridad la comprueban el
-            # digest del Launch Template y el arranque de las instancias. Queda constancia en el bloqueo.
-            python3 herramientas/bloqueo_promocion.py actualizar-fase --fase S3_COMPLETA
-            python3 herramientas/bloqueo_promocion.py registrar-evento --evento S3_PREVERIFICADO_POR_PROPIETARIO
-            echo "S3_PREVERIFICADO_POR_PROPIETARIO: el CD omite la publicacion S3"
-            exit 0
-          fi
-          # El publicador es de SOLO ESCRITURA (la bucket policy deniega Get y List). La herramienta usa
-          # If-None-Match y clasifica: ausente->publicado, 412->existente, 403->identidad no autorizada.
-          # Tras 412 NO se puede acreditar el contenido preexistente: falla cerrado en S3_PARCIAL y la
-          # reanudacion la hace el propietario con la identidad de administracion. Nunca sobrescribe ni borra.
+          # La herramienta usa If-None-Match y clasifica: ausente->publicado, 412->existente, 403->identidad no
+          # autorizada. Un 412 solo se acepta si el ChecksumSHA256 del objeto (get-object-attributes) es el digest
+          # aprobado; si la verificacion esta denegada (hoy lo esta) falla cerrado en S3_PARCIAL con
+          # PERMISOS_REQUERIDOS (cambio de bucket policy/permisos, frente C). No hay input para omitir la
+          # publicacion. Nunca sobrescribe ni borra.
           RC=0
           python3 herramientas/publicar_s3_reanudable.py publicar --bucket "$ARTIFACT_BUCKET" \
             --objeto "$CLAVE|release/nexum-backend-linux-arm64|$IN_DIGEST" \
@@ -370,7 +356,8 @@ jobs:
           fi
           if [ "$RC" -ne 0 ]; then
             echo "ARTIFACT_PUBLISH_CONFLICT: fase=$FASE pendientes=$PENDIENTES; sin rollback de ASG (no se ha mutado)"
-            echo "Reanudacion: la hace el propietario con publicar_s3_reanudable.py reanudar (ver CD_E3_HARDENING.md)"
+            jq -c '.PERMISOS_REQUERIDOS // empty' s3-resultado.json
+            echo "Recuperacion asistida del propietario (ver CD_E3_HARDENING.md); el CD no libera el bloqueo"
             exit 1
           fi
 
@@ -545,7 +532,7 @@ jobs:
       - name: Aviso de reconciliacion obligatoria antes de otra promocion
         if: success()
         run: |
-          echo "RECONCILIACION_IAC_PENDIENTE: fijar asg_launch_template_version=$IN_LT_VERSION en el tfvars de custodia, comprobar No changes con el wrapper autorizado y ejecutar verificar_reconciliacion_iac.py y 'bloqueo_promocion.py liberar'. Mientras tanto el CD y el apply mutante rechazan."
+          echo "RECONCILIACION_IAC_PENDIENTE: fijar asg_launch_template_version=$IN_LT_VERSION en el tfvars de custodia, comprobar No changes con el wrapper autorizado y ejecutar verificar_reconciliacion_iac.py; el propietario libera luego el bloqueo con su herramienta asistida. Mientras tanto el CD y el apply mutante rechazan."
 
       - name: Publicar evidencia
         if: success()
@@ -613,11 +600,9 @@ jobs:
           if [ "$DECISION" != "RECUPERAR" ]; then
             echo "SIN_MUTACION_AWS_O_PROMOCION_VERIFICADA: decision=$DECISION; no se ejecuta rollback de ASG"
             jq -r '.motivos[]' recuperacion.json
-            if [ "$(jq -r '.liberable_sin_reconciliacion' recuperacion.json)" = "true" ]; then
-              python3 herramientas/bloqueo_promocion.py liberar
-            else
-              echo "El bloqueo se conserva (S3 parcial o decision del propietario)."
-            fi
+            # El CD NO tiene ruta de borrado (su rol solo tendra Get/Put): el bloqueo se conserva y lo libera
+            # unicamente el propietario con herramienta asistida (run-id esperado, sin refresh activo).
+            echo "BLOQUEO_CONSERVADO: lo libera solo el propietario con la herramienta asistida (CD_E3_HARDENING.md)"
             exit 0
           fi
           python3 herramientas/bloqueo_promocion.py actualizar-fase --fase "$(jq -r '.fase_a_registrar' recuperacion.json)"

@@ -21,7 +21,7 @@
 - **Adquisición atómica:** `put-parameter --no-overwrite`; si existe, falla (`ParameterAlreadyExists`). Dos promociones simultáneas no pueden ser ambas titulares (probado con 24 hilos).
 - **Persistencia:** el parámetro sobrevive a la pérdida del runner o de la sesión. Contiene `run_id` (`<run_id>-<run_attempt>`), `propietario`, `origen` (`cd`|`asistido`), `fase`, `lt_previa`, `release_previo`, `lt_objetivo`, `release_id`, `max_size_previo`, `refresh_id`, `refresh_recuperacion_id`, `pendientes_s3`, `inicio_utc`, `estado` (`ACTIVA`|`RECONCILIACION_PENDIENTE`) y `reconciliacion`.
 - **Titularidad:** solo el titular actualiza fases, pasa a reconciliación o libera. `lt_previa`, `release_previo`, `max_size_previo` y los ids de refresh son inmutables una vez fijados.
-- **Limitación declarada:** SSM no ofrece escritura condicional; las actualizaciones posteriores a la adquisición son lectura-escritura-relectura (se detecta una pérdida de titularidad al releer). La atomicidad estricta existe solo en la adquisición.
+- **Limitación declarada:** SSM no ofrece escritura condicional ni borrado seguro; las actualizaciones posteriores a la adquisición son relectura-escritura-relectura con comprobación de versión (ver detección de clobber). La atomicidad estricta existe solo en la adquisición.
 
 **Fases** (la fase se registra **antes** de mutar: intención primero; si falla el registro, no se muta):
 
@@ -29,9 +29,13 @@
 
 **Subcomandos:** `adquirir`, `verificar-titular`, `actualizar-fase`, `registrar-evento`, `pasar-a-reconciliacion`, `liberar`, `estado`, `forzar`, `verificar-apply`. Códigos de salida: 0 permitido, 1 denegado, 2 error de acceso (falla cerrado), 3 uso.
 
-**Liberación:** solo el titular. Sin residuo (`ADQUIRIDA`, `PREFLIGHT_OK`, `S3_NO_PUBLICADO`, `S3_COMPLETA`) libera directamente. Tras mutar el ASG, o con `S3_PARCIAL`, **no** libera: hace falta la reconciliación verificada (sección 5) o resolver el S3 parcial (sección 4).
+**Liberación (solo el propietario; el CD no tiene ruta de borrado):** SSM no tiene borrado ni escritura condicional, así que el rol de CD tendrá solo `GetParameter`/`PutParameter` y el workflow no contiene `delete-parameter`, `liberar` ni `forzar`: si una ejecución del CD falla (incluso antes de mutar) el bloqueo **se conserva** y lo libera el propietario. `liberar` exige `--run-id` esperado (debe coincidir con el titular leído), `--confirmo-propietario nexumpr`, `--refreshes-json` verificable y reciente sin ningún Instance Refresh activo, y: sin residuo (`ADQUIRIDA`, `PREFLIGHT_OK`, `S3_NO_PUBLICADO`, `S3_COMPLETA`) basta lo anterior; tras mutar el ASG o con `S3_PARCIAL` **no** libera (hace falta la reconciliación verificada, sección 5, o resolver el S3 parcial, sección 4); con `RECONCILIACION_PENDIENTE` exige la reconciliación verificada. Antes de borrar relee el valor y aborta si cambió; después comprueba que ya no existe.
 
-**`forzar` (recuperación autorizada por el propietario):** exige `--motivo` (15+ caracteres), `--confirmo-propietario nexumpr` y `--refreshes-json` (salida de `describe-instance-refreshes` de menos de 15 minutos). **Nunca** libera si hay un Instance Refresh activo (`Pending`, `InProgress`, `Cancelling`, `Baking`, `RollbackInProgress`), si el dato no es verificable o está obsoleto. Escribe un registro local en `dist/bloqueo/` con el bloqueo previo y advierte si queda deriva IaC o recuperación sin hacer. Un archivo escrito por un agente no prueba autorización: el Gate es la respuesta del propietario en el chat.
+**La liberación NO es atómica** (TOCTOU entre `get-parameter` y `delete-parameter`). Se acota así: el CD no puede borrar; el propietario es el único que borra y siempre con el `run_id` esperado y sin refresh activo; relectura inmediata previa y verificación posterior (`POSTVERIFICACION_BLOQUEO_PRESENTE`). Una ejecución antigua no puede eliminar el bloqueo de una promoción nueva (no tiene ruta de borrado y sus escrituras exigen ser titular). Sin takeover automático, sin liberar bloqueos ajenos y sin nueva promoción con `RECONCILIACION_PENDIENTE`.
+
+**Detección de clobber en las escrituras del CD:** cada actualización relee y exige ser titular **antes** de escribir y, **después**, que el valor releído sea exactamente lo escrito y que la versión de SSM haya subido en uno (otra escritura intercalada, o una promoción nueva que reinicia la versión, la rompe). Si lo detecta, la herramienta devuelve `PERDIDA_DE_TITULARIDAD` y el paso aborta. Limitación honesta: una escritura obsoleta intercalada entre la relectura previa y la escritura no puede impedirse, solo detectarse; el valor ya pisado deja de ser del titular legítimo y su siguiente `verificar-titular` falla cerrado.
+
+**`forzar` (recuperación autorizada por el propietario):** exige `--run-id` igual al titular leído (`ILEGIBLE` si el valor no se puede interpretar), `--motivo` (15+ caracteres), `--confirmo-propietario nexumpr` y `--refreshes-json` (salida de `describe-instance-refreshes` de menos de 15 minutos). **Nunca** libera si hay un Instance Refresh activo (`Pending`, `InProgress`, `Cancelling`, `Baking`, `RollbackInProgress`), si el dato no es verificable o está obsoleto. Escribe un registro local en `dist/bloqueo/` con el bloqueo previo y advierte si queda deriva IaC o recuperación sin hacer. Un archivo escrito por un agente no prueba autorización: el Gate es la respuesta del propietario en el chat.
 
 ### 2.1 Permisos futuros (NO aplicados; Gate IAM posterior)
 
@@ -41,7 +45,7 @@ Sobre **solo** `arn:aws:ssm:us-east-2:713797602090:parameter/nexum/h08i/promocio
 |---|---|---|
 | `ssm:GetParameter` | rol CD y perfil del propietario | estado, titularidad, guardia de apply |
 | `ssm:PutParameter` | rol CD y perfil del propietario | adquirir (sin sobrescritura) y actualizar fases |
-| `ssm:DeleteParameter` | rol CD y perfil del propietario | `liberar` / `forzar` |
+| `ssm:DeleteParameter` | **solo el perfil del propietario** (no el rol de CD) | `liberar` / `forzar` con herramienta asistida |
 
 No hay una clave de condición IAM que distinga crear de sobrescribir: la protección es la herramienta, no IAM. Hasta ese Gate, el CD no puede adquirir el bloqueo y **falla cerrado antes de tocar el ASG** (también por no existir aún el rol `nexum-h08i-github-cd-deploy`). El perfil de administración ya tiene acceso.
 
@@ -60,7 +64,7 @@ El propietario puede adquirir el mismo cerrojo con `origen=asistido` al iniciar 
 - **Antes de mutar** (`ADQUIRIDA`…`S3_*`): decisión `SIN_MUTACION`, sin acciones sobre el ASG, sin refresh. Un fallo de preflight, autenticación, identidad, conflicto de bloqueo o S3 **no** toca el ASG. En el workflow la recuperación exige `steps.bloqueo.outcome == 'success'` (esta ejecución adquirió el bloqueo) y `verificar-titular`.
 - **Refresh propio vs ajeno:** el `InstanceRefreshId` exacto se captura de la respuesta de `start-instance-refresh` y se registra en el bloqueo. Solo se cancela un refresh cuyo id coincide con el registrado, con revalidación inmediata previa. Un refresh activo con otro id, o sin id registrado, es **ajeno/no atribuible**: no se cancela y se exige al propietario. No se confía en la última entrada de la lista. Limitación: `cancel-instance-refresh` no admite un id; la revalidación reduce, no elimina, la ventana de carrera.
 - **Versión de recuperación:** sale de `lt_previa` del bloqueo (la real, leída de AWS antes de mutar), nunca de un input. `lt_previa` ausente o igual al objetivo es una inconsistencia.
-- **Destino prohibido:** el release previo se extrae del UserData de esa versión del Launch Template. `v0.23.0` (colisión de hash conocida) **no** es destino automático: si fuera el previo, el CD no empieza a mutar (falla en preflight) y la recuperación exige al propietario.
+- **Destino prohibido (lista configurable):** el release previo se **deduce del estado real** (UserData de la versión previa del Launch Template) y se verifica mecánicamente: no puede estar en `DESTINOS_PROHIBIDOS` (por defecto `0.23.0`, colisión de hash conocida; configurable con `NEXUM_DESTINOS_PROHIBIDOS`), ni ser igual ni posterior al release objetivo. Cualquier otra release se acepta; ninguna se fija como única válida. Si el previo es un destino prohibido, el CD **no empieza a mutar** (falla en preflight) y la recuperación exige al propietario. La compatibilidad de esquema/API del previo no es verificable por la herramienta: es política (contrato Android, RFC, migraciones).
 - **Capacidad:** `max-size` 3 durante la recuperación; la vuelta a 2 solo tras verificar LT previa, 2 targets sanos y 2 AZ distintas.
 - **Promoción ya `VERIFICADO`:** un fallo posterior meramente administrativo (escritura del bloqueo) no revierte un despliegue sano (`PROMOCION_VERIFICADA`).
 - Una decisión `RECUPERAR` es un permiso, no una garantía.
@@ -75,14 +79,14 @@ El propietario puede adquirir el mismo cerrojo con `origen=asistido` al iniciar 
 
 **Consecuencias:**
 
-1. El rol de CD (`nexum-h08i-github-cd-deploy`, inexistente) **no** figura en la lista de principals autorizados: para que el CD publique en S3 hace falta un cambio futuro de la **bucket policy** (Gate aparte) o que el CD asuma el rol publicador (cambio de trust). Hasta entonces el CD **no puede publicar**; el flujo realista es el asistido: el propietario publica y verifica, y el CD se despacha con `s3_ya_publicado=true` (input opcional, `false` por defecto), que omite la publicación, deja constancia (`S3_PREVERIFICADO_POR_PROPIETARIO`) y exige igualmente el LT con el release y el digest. La integridad del contenido la comprueban entonces el digest del Launch Template y el arranque de las instancias, no el CD.
-2. Un 412 no se puede verificar desde el CD ni desde el publicador. Solo la identidad de administración lista con prefijo exacto (`Size`, `ETag`).
+1. El rol de CD (`nexum-h08i-github-cd-deploy`, inexistente) **no** figura en la lista de principals autorizados y la bucket policy deniega `GetObject` a todo principal salvo `backend-runtime`: hoy el CD no puede ni publicar ni demostrar el contenido de un objeto preexistente. **No existe input ni fase para omitir la publicación** ni declaración del operador que la sustituya. El CD solo acepta un objeto preexistente (HTTP 412) si demuestra criptográficamente que es el contenido aprobado: `s3api get-object-attributes --object-attributes Checksum` (ChecksumSHA256) igual al digest aprobado, con la identidad que ejecuta la publicación. No bastan existencia, nombre, tamaño ni ETag/MD5.
+2. Flujo ante 412: verificar; si coincide, continúa con el objeto pendiente; si difiere, rechaza; si la verificación es **denegada o imposible (hoy lo es)**, **falla cerrado** con `S3_PARCIAL` y un informe `PERMISOS_REQUERIDOS` (acción `s3:GetObject`, recurso, identidad, y que exige cambio de bucket policy/permisos: frente C). Un 403 nunca se interpreta como inexistencia.
 
 **Clasificación de `PutObject`:** ausente→`PUBLICADO`; 412→`EXISTENTE`; 403/`AccessDenied`→`IDENTIDAD_NO_AUTORIZADA` (nunca se interpreta como inexistencia ni como "ya existe"); 409→`CONFLICTO_CONCURRENTE`; otros→`ERROR`. Siempre `If-None-Match: *`, `--checksum-sha256`, SSE AES256; nunca sobrescribe ni elimina.
 
-**Tras un 412 o un fallo parcial** el CD falla cerrado, deja la fase `S3_PARCIAL` con las claves pendientes y **no** hace rollback de ASG (no se mutó). Un 403 sin nada escrito deja `S3_NO_PUBLICADO` (liberable).
+**Tras un fallo parcial** el CD falla cerrado, deja la fase `S3_PARCIAL` con las claves pendientes y **no** hace rollback de ASG (no se mutó). Un 403 al publicar sin nada escrito deja `S3_NO_PUBLICADO`. El CD no libera el bloqueo: lo libera el propietario.
 
-**Reanudación (propietario):**
+**Ayuda de recuperación ASISTIDA (verificación LIMITADA, no criptográfica de SHA-256; jamás alimenta la aceptación del CD):**
 
 ```
 py -3 herramientas/publicar_s3_reanudable.py reanudar --bucket nexum-h08i-artefactos-713797602090 \
@@ -91,7 +95,7 @@ py -3 herramientas/publicar_s3_reanudable.py reanudar --bucket nexum-h08i-artefa
   --perfil-listado <admin> --perfil-publicador <publicador> --actualizar-bloqueo --run-id <run_id>
 ```
 
-Lista con la identidad de administración (prefijo exacto, clave exacta), compara `Size` y `ETag == MD5` local, continúa si coincide, publica los ausentes con `If-None-Match`, y **rechaza** contenido distinto, ETag multiparte (no vale como identidad) o listado denegado. Si completa, el bloqueo pasa a `S3_COMPLETA` y puede liberarse. Limitación: el ETag de un objeto de una sola parte con SSE-S3 es el MD5 del contenido; detecta discrepancias de integridad, no es prueba criptográfica frente a un adversario con colisiones. El publicador subió además `ChecksumSHA256`, que no es legible sin `GetObject`.
+Lista con la identidad de administración (prefijo exacto, clave exacta), compara `Size` y `ETag == MD5` local, continúa si coincide, publica los ausentes con `If-None-Match`, y **rechaza** contenido distinto, ETag multiparte (no vale como identidad) o listado denegado. La salida se etiqueta `LIMITADA_ETAG_MD5_NO_CRIPTOGRAFICA_SHA256` y `alimenta_al_cd: false`. Si completa, el bloqueo pasa a `S3_COMPLETA` (decisión del propietario) y puede liberarse con `liberar`. Limitación: el ETag de un objeto de una sola parte con SSE-S3 es el MD5 del contenido; detecta discrepancias de integridad, no es prueba criptográfica frente a un adversario con colisiones.
 
 ## 5. Reconciliación IaC exigible (`herramientas/verificar_reconciliacion_iac.py`)
 
@@ -100,7 +104,7 @@ Tras el éxito, el bloqueo queda `RECONCILIACION_PENDIENTE` con `{variable: asg_
 1. Fijar el pin en el tfvars de custodia (sin que Claude lea tfvars, planes ni state).
 2. `procedimiento_apply_h09.ps1 -Modo plan …`: comprobar `No changes` (el wrapper escribe `<Nombre>-resumen-plan.json` en la custodia con solo conteos; tras un `aplicar` escribe `<Nombre>-resumen-post-apply.json`).
 3. `py -3 herramientas/verificar_reconciliacion_iac.py --resumen <resumen.json> --pin-fijado <N> --confirmo-propietario nexumpr --run-id <run_id>`. Acepta un resumen JSON o el texto de `terraform plan`; rechaza cambios, errores, resúmenes anteriores al inicio de la reconciliación y un pin distinto del pendiente.
-4. `py -3 herramientas/bloqueo_promocion.py --run-id <run_id> liberar`.
+4. `py -3 herramientas/bloqueo_promocion.py --run-id <run_id> liberar --confirmo-propietario nexumpr --refreshes-json <refreshes.json>` (el `run_id` es el del titular que muestra `estado`; el JSON de refreshes debe ser reciente y sin refresh activo).
 
 Un `No changes` con el ASG realmente en la versión N solo es posible si el pin coincide con N. La herramienta no prueba que el resumen provenga de un plan real: eso lo garantiza el procedimiento y el propietario. Se preservan el state remoto, la fuente de verdad del LT, los ARN exactos, el wrapper y los Gates humanos.
 
@@ -109,9 +113,9 @@ Un `No changes` con el ASG realmente en la versión N solo es posible si el pin 
 | Fallo | Qué ocurre | Estado en el bloqueo | ¿Automático? | Acción asistida |
 |---|---|---|---|---|
 | Fallo de preflight, autenticación o identidad | el job falla antes de adquirir | sin bloqueo | no hay nada que revertir | corregir y relanzar |
-| Conflicto de bloqueo / reconciliación pendiente | `adquirir` falla | el del otro titular | no toca el ASG | esperar, o `estado`; reconciliar y `liberar` |
+| Conflicto de bloqueo / reconciliación pendiente | `adquirir` falla | el del otro titular | no toca el ASG | esperar, o `estado`; reconciliar y `liberar` (propietario) |
 | SSM inaccesible | `adquirir` falla cerrado (exit 2) | desconocido | no toca el ASG | corregir acceso (Gate IAM) |
-| S3 parcial / 412 | falla cerrado | `S3_PARCIAL` + pendientes | sin rollback de ASG | `reanudar` (sección 4) y `liberar` |
+| S3 parcial / 412 | falla cerrado salvo checksum coincidente; con verificación denegada emite `PERMISOS_REQUERIDOS` | `S3_PARCIAL` + pendientes | sin rollback de ASG | resolver permisos (frente C) o publicar por el flujo asistido (`reanudar`, verificación limitada) y `liberar` por el propietario |
 | S3 403 | falla cerrado | `S3_NO_PUBLICADO` | libera por la vía asistida | resolver permisos o publicar por el flujo asistido |
 | Cancelación del run | `failure()` no se ejecuta; un paso `cancelled()` solo anota el evento | fase intacta | **no** hay recuperación automática | procedimiento de la sección 7 |
 | Pérdida abrupta del runner | ningún paso posterior corre | fase intacta | **no** hay recuperación automática | procedimiento de la sección 7 |
@@ -137,9 +141,9 @@ Las lecturas AWS no incluidas en la configuración local se solicitan de forma c
 6. **Restaurar el LT previo** (`restaurar_lt` de la decisión, es decir `lt_previa` del bloqueo) con `--launch-template LaunchTemplateName=…,Version=<lt_previa>`, y lanzar el refresh de recuperación (`MinHealthy=100`, `MaxHealthy=150`, `ScaleInProtectedInstances=Refresh`, `SkipMatching`). Registrar la fase: `actualizar-fase --fase RECUPERACION_EN_CURSO --refresh-recuperacion-id <id>`.
 7. **Verificar:** 2 targets `healthy`, 2 AZ distintas, LT del ASG = `lt_previa`, `health/live` y `health/ready` = 200, sondeo sostenido.
 8. **Restaurar `max-size` 2** solo con la evidencia anterior. Registrar `actualizar-fase --fase RECUPERADA` y `pasar-a-reconciliacion`; luego sección 5.
-9. **Si no se puede recuperar el estado** y no hay refresh activo: `py -3 herramientas/bloqueo_promocion.py forzar --motivo "<…>" --confirmo-propietario nexumpr --refreshes-json refreshes.json` (con el JSON recién leído). Queda registro en `dist/bloqueo/` y una advertencia de deriva.
+9. **Si no se puede recuperar el estado** y no hay refresh activo: `py -3 herramientas/bloqueo_promocion.py --run-id <run_id> forzar --motivo "<…>" --confirmo-propietario nexumpr --refreshes-json refreshes.json` (con el JSON recién leído). Queda registro en `dist/bloqueo/` y una advertencia de deriva.
 
-El destino de la recuperación nunca es `v0.23.0`; la referencia vigente es v0.24.0 y su configuración.
+El destino de la recuperación nunca es `v0.23.0` (lista configurable); la release previa efectiva se deduce del estado real del bloqueo.
 
 ## 8. Permisos del `GITHUB_TOKEN` (revisión)
 
@@ -154,6 +158,6 @@ El destino de la recuperación nunca es `v0.23.0`; la referencia vigente es v0.2
 ## 9. Compatibilidad con IaC y decisiones pendientes
 
 - El CD sigue modificando el ASG (LT y `max-size` transitorio) que Terraform también administra; la reconciliación IaC exigible evita deriva permanente. Sin `terraform` en `cd-backend.yml` (se usa "IaC").
-- **Para que el CD se ejecute de verdad** faltan, cada uno con su Gate: rol `nexum-h08i-github-cd-deploy` y su política (incluidos los permisos SSM de 2.1), environment y variables, y —solo si se quiere que el CD publique S3— el cambio de bucket policy o de trust del publicador.
-- **Preflight bloqueante:** si el release previo del ASG fuera `v0.23.0`, el CD se niega a mutar (no habría rollback automático válido). Si el despliegue real vigente fuera `v0.23.0`, la primera promoción por CD queda bloqueada por diseño hasta que el ASG esté en otro release (se hace por el procedimiento asistido).
+- **Para que el CD se ejecute de verdad** faltan, cada uno con su Gate: rol `nexum-h08i-github-cd-deploy` y su política (permisos SSM Get/Put de 2.1; sin Delete), environment y variables, y —para que el CD publique o verifique objetos S3— el cambio de bucket policy o de trust del publicador (`PERMISOS_REQUERIDOS`, frente C).
+- **Preflight bloqueante:** si el release previo del ASG fuera un destino prohibido (hoy `v0.23.0`), el CD se niega a mutar (no habría rollback automático válido). Si el despliegue real vigente fuera ese release, la primera promoción por CD queda bloqueada por diseño hasta que el ASG esté en otro release (se hace por el procedimiento asistido).
 - Pruebas: `herramientas/tests/test_cd_e3_hardening.py` y `tests/infra/cd/test_cd_contract.py`. Indicadores: `OIDC_PRODUCTIVO_EJECUTADO=NO`, `AWS_MODIFICADO=NO`, `Q31_ESTADO=PARTIAL`.
