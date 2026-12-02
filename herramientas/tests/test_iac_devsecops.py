@@ -326,6 +326,37 @@ class ExcepcionResourceComodin(unittest.TestCase):
         interpolado = _statement(extra='Description = "${local.nombre}"')
         self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: interpolado}))
 
+    def test_mismo_statement_en_otro_recurso_del_mismo_archivo_rechazado(self) -> None:
+        otro_nombre = _statement().replace('"oidc_prueba_ro"', '"otro"')
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: otro_nombre}))
+        otro_tipo = _statement().replace('"aws_iam_role_policy"', '"aws_iam_policy"')
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: otro_tipo}))
+        autorizado_y_copia = _statement() + _statement().replace('"oidc_prueba_ro"', '"copia"')
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: autorizado_y_copia}))
+
+    def test_clave_duplicada_en_el_statement_rechazada(self) -> None:
+        for dup in ('Effect = "Allow"', 'Resource = ["*"]', 'Action = ["autoscaling:DescribeAutoScalingGroups"]'):
+            self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: _statement(extra=dup)}), dup)
+
+    def test_condicion_duplicada_rechazada(self) -> None:
+        extra = 'Condition = { StringEquals = { "aws:RequestedRegion" = "eu-west-1" } }'
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: _statement(extra=extra)}))
+
+    def test_dos_statements_en_la_misma_policy_rechazado(self) -> None:
+        dos = _statement().replace("    }]\n  })", "    }, {\n      Effect = \"Allow\"\n      Action = [\"s3:GetObject\"]\n      Resource = [\"arn:aws:s3:::x/*\"]\n    }]\n  })")
+        self.assertIn("{\n      Effect", dos)
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: dos}))
+
+    def test_claves_extra_en_el_documento_o_en_el_recurso_rechazadas(self) -> None:
+        extra_doc = _statement().replace('Version = "2012-10-17"', 'Version = "2012-10-17"\n    Id = "x"')
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: extra_doc}))
+        extra_recurso = _statement().replace("  policy = jsonencode", "  tags = {}\n  policy = jsonencode")
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: extra_recurso}))
+
+    def test_policy_que_no_es_jsonencode_directo_rechazada(self) -> None:
+        indirecto = _statement().replace("policy = jsonencode(", "policy = format(\"%s\", jsonencode(").replace("  })\n}", "  }))\n}")
+        self.assertIn("IAM_WILDCARD", self._hallazgos({ARCHIVO_EXC: indirecto}))
+
     def test_el_archivo_real_del_repositorio_pasa_el_escaner(self) -> None:
         raiz = Path(__file__).resolve().parents[2] / "infra" / "terraform"
         salida = Path(tempfile.mkdtemp(prefix="iac-real-")) / "s.json"

@@ -49,9 +49,13 @@ PATRON_FORCE = re.compile(r"force_destroy\s*=\s*true")
 # autorizacion a nivel de recurso (tabla de acciones, recursos y claves de condicion de Amazon EC2 Auto Scaling:
 # la accion no tiene tipo de recurso, por lo que solo puede concederse con Resource "*"). Se admite UNICAMENTE el
 # statement de lectura del rol de prueba OIDC: archivo exacto, Effect Allow, una sola accion, Resource "*" y
-# la condicion aws:RequestedRegion = us-east-2, sin claves adicionales, y una sola vez por archivo.
+# la condicion aws:RequestedRegion = us-east-2, sin claves adicionales ni duplicadas, dentro del recurso
+# `aws_iam_role_policy.oidc_prueba_ro` (policy = jsonencode con UN unico statement), y una sola vez por archivo.
 EXCEPCION_RESOURCE_COMODIN = {
     "archivo": "modules/iam/oidc_prueba.tf",
+    "recurso_tipo": "aws_iam_role_policy",
+    "recurso_nombre": "oidc_prueba_ro",
+    "claves_recurso": {"count", "name", "role", "policy"},
     "accion": "autoscaling:DescribeAutoScalingGroups",
     "condicion": '{StringEquals={"aws:RequestedRegion"="us-east-2"}}',
     "claves_permitidas": {"Sid", "Effect", "Action", "Resource", "Condition"},
@@ -59,8 +63,8 @@ EXCEPCION_RESOURCE_COMODIN = {
 }
 
 
-def _bloque_envolvente(texto: str, posicion: int) -> str | None:
-    """Cuerpo del bloque `{ ... }` mas interno que contiene `posicion` (None si no se puede determinar)."""
+def _bloque_envolvente(texto: str, posicion: int) -> tuple[int, int] | None:
+    """Rango (inicio_de_llave, fin_de_llave) del bloque `{ ... }` mas interno que contiene `posicion`."""
     nivel = 0
     inicio = None
     for i in range(posicion, -1, -1):
@@ -81,11 +85,12 @@ def _bloque_envolvente(texto: str, posicion: int) -> str | None:
         elif texto[j] == "}":
             nivel -= 1
             if nivel == 0:
-                return texto[inicio + 1:j]
+                return inicio, j
     return None
 
 
 def _valores_de_primer_nivel(cuerpo: str) -> dict[str, str] | None:
+    """Claves de primer nivel y su texto. None si hay claves DUPLICADAS o la estructura es ambigua."""
     valores: dict[str, str] = {}
     clave = None
     profundidad = 0
@@ -94,6 +99,8 @@ def _valores_de_primer_nivel(cuerpo: str) -> dict[str, str] | None:
             m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)", linea)
             if m:
                 clave = m.group(1)
+                if clave in valores:
+                    return None
                 valores[clave] = m.group(2)
             elif clave and linea.strip():
                 valores[clave] += linea
@@ -105,24 +112,71 @@ def _valores_de_primer_nivel(cuerpo: str) -> dict[str, str] | None:
     return valores if profundidad == 0 else None
 
 
+def _compacto(texto: str) -> str:
+    return re.sub(r"\s+", "", texto)
+
+
 def _statement_exento(texto: str, posicion: int) -> bool:
-    """True solo si el statement que contiene el comodin es EXACTAMENTE el autorizado; si no, falla cerrado."""
-    cuerpo = _bloque_envolvente(texto, posicion)
-    if cuerpo is None or "${" in cuerpo or "%{" in cuerpo:
+    """True solo si el comodin pertenece al statement EXACTO, dentro del recurso EXACTO autorizado.
+
+    Exige, simultaneamente: recurso `aws_iam_role_policy.oidc_prueba_ro` con claves solo {count, name, role,
+    policy}; `policy = jsonencode({ Version, Statement = [ <un unico statement> ] })`; el statement con
+    Effect Allow, una sola accion, Resource `*` y la condicion regional, sin claves extra ni DUPLICADAS.
+    Cualquier ambiguedad o estructura distinta falla cerrado.
+    """
+    exc = EXCEPCION_RESOURCE_COMODIN
+    # 1) el recurso Terraform exacto debe contener el comodin
+    recurso_ok = False
+    for tipo, nombre, cuerpo_recurso, pos_recurso in _recursos(texto):
+        if tipo != exc["recurso_tipo"] or nombre != exc["recurso_nombre"]:
+            continue
+        inicio_cuerpo = texto.find(cuerpo_recurso, pos_recurso)
+        if inicio_cuerpo == -1 or not (inicio_cuerpo <= posicion < inicio_cuerpo + len(cuerpo_recurso)):
+            continue
+        valores_recurso = _valores_de_primer_nivel(cuerpo_recurso)
+        if (
+            valores_recurso is not None
+            and "policy" in valores_recurso
+            and set(valores_recurso) <= exc["claves_recurso"]
+        ):
+            recurso_ok = True
+        break
+    if not recurso_ok:
         return False
+    # 2) statement -> objeto jsonencode del recurso
+    rango = _bloque_envolvente(texto, posicion)
+    if rango is None:
+        return False
+    cuerpo = texto[rango[0] + 1:rango[1]]
+    if "${" in cuerpo or "%{" in cuerpo:
+        return False
+    padre = _bloque_envolvente(texto, rango[0] - 1)
+    if padre is None:
+        return False
+    cuerpo_padre = texto[padre[0] + 1:padre[1]]
+    if "${" in cuerpo_padre or not re.search(r"policy\s*=\s*jsonencode\(\s*$", texto[:padre[0]]):
+        return False
+    valores_padre = _valores_de_primer_nivel(cuerpo_padre)
+    if valores_padre is None or set(valores_padre) != {"Version", "Statement"}:
+        return False
+    if _compacto(valores_padre["Statement"]) != "[{" + _compacto(cuerpo) + "}]":  # exactamente UN statement
+        return False
+    # 3) contenido exacto del statement
     valores = _valores_de_primer_nivel(cuerpo)
     if valores is None or not {"Effect", "Action", "Resource", "Condition"} <= set(valores):
         return False
-    if not set(valores) <= EXCEPCION_RESOURCE_COMODIN["claves_permitidas"]:
+    if not set(valores) <= exc["claves_permitidas"]:
         return False
-    limpio = {k: re.sub(r"\s+", "", v) for k, v in valores.items()}
-    accion = EXCEPCION_RESOURCE_COMODIN["accion"]
+    limpio = {k: _compacto(v) for k, v in valores.items()}
+    accion = exc["accion"]
     return (
         limpio["Effect"] == '"Allow"'
         and limpio["Action"] in (f'["{accion}"]', f'"{accion}"')
         and limpio["Resource"] in ('["*"]', '"*"')
-        and limpio["Condition"] == EXCEPCION_RESOURCE_COMODIN["condicion"]
+        and limpio["Condition"] == exc["condicion"]
     )
+
+
 PATRON_ACL = re.compile(r"acl\s*=\s*\"(public-read|public-read-write|authenticated-read)\"")
 
 
