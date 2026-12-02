@@ -1,0 +1,28 @@
+# Actualizaciones automaticas de dependencias (SCA continuo). Solo abre PR; nunca fusiona ni despliega.
+# Cada PR de Dependabot pasa por los mismos checks obligatorios (ruleset main-protegida-h09) y por Gate humano.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(ci)"
+  - package-ecosystem: pip
+    directory: "/herramientas"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps)"
