@@ -1,0 +1,131 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LecturaEstadoPromocion",
+      "Effect": "Allow",
+      "Action": [
+        "autoscaling:DescribeAutoScalingGroups",
+        "autoscaling:DescribeInstanceRefreshes",
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:DescribeInstanceAttribute",
+        "elasticloadbalancing:DescribeTargetHealth"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-2"
+        }
+      }
+    },
+    {
+      "Sid": "RefreshDelAsgBackend",
+      "Effect": "Allow",
+      "Action": [
+        "autoscaling:StartInstanceRefresh",
+        "autoscaling:CancelInstanceRefresh"
+      ],
+      "Resource": "arn:aws:autoscaling:us-east-2:713797602090:autoScalingGroup:*:autoScalingGroupName/nexum-h08i-asg-backend"
+    },
+    {
+      "Sid": "ActualizarAsgBackendAcotado",
+      "Effect": "Allow",
+      "Action": "autoscaling:UpdateAutoScalingGroup",
+      "Resource": "arn:aws:autoscaling:us-east-2:713797602090:autoScalingGroup:*:autoScalingGroupName/nexum-h08i-asg-backend",
+      "Condition": {
+        "NumericLessThanEqualsIfExists": {
+          "autoscaling:MaxSize": "3"
+        },
+        "NumericGreaterThanEqualsIfExists": {
+          "autoscaling:MinSize": "2"
+        },
+        "BoolIfExists": {
+          "autoscaling:LaunchTemplateVersionSpecified": "true"
+        }
+      }
+    },
+    {
+      "Sid": "UsarElLaunchTemplateDelBackend",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:us-east-2:713797602090:launch-template/lt-05445f32a7ee8a2f7"
+    },
+    {
+      "Sid": "RecursosDeLaInstanciaSoloDesdeEseLaunchTemplate",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": [
+        "arn:aws:ec2:us-east-2:713797602090:instance/*",
+        "arn:aws:ec2:us-east-2:713797602090:volume/*",
+        "arn:aws:ec2:us-east-2:713797602090:network-interface/*",
+        "arn:aws:ec2:us-east-2:713797602090:security-group/*",
+        "arn:aws:ec2:us-east-2:713797602090:subnet/*",
+        "arn:aws:ec2:us-east-2::image/*"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "ec2:LaunchTemplate": "arn:aws:ec2:us-east-2:713797602090:launch-template/lt-05445f32a7ee8a2f7"
+        }
+      }
+    },
+    {
+      "Sid": "EtiquetasSoloAlLanzar",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:us-east-2:713797602090:*/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": "RunInstances"
+        }
+      }
+    },
+    {
+      "Sid": "PasarSoloElRolRuntimeAEc2",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::713797602090:role/nexum-h08i-backend-runtime",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ec2.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "BloqueoDePromocionEnSsm",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetParameter",
+        "ssm:PutParameter"
+      ],
+      "Resource": "arn:aws:ssm:us-east-2:713797602090:parameter/nexum/h08i/promocion/bloqueo"
+    },
+    {
+      "Sid": "PublicarArtefactosInmutables",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::nexum-h08i-artefactos-713797602090/releases/*",
+      "Condition": {
+        "StringEquals": {
+          "s3:x-amz-server-side-encryption": "AES256"
+        }
+      }
+    },
+    {
+      "Sid": "VerificarChecksumDeSusArtefactos",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::nexum-h08i-artefactos-713797602090/releases/*"
+    },
+    {
+      "Sid": "ListarSoloElPrefijoDeReleases",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::nexum-h08i-artefactos-713797602090",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": "releases/*"
+        }
+      }
+    }
+  ]
+}
