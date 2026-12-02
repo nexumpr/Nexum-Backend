@@ -149,6 +149,8 @@ func (e *entornoHTTP) llamar(metodo, ruta, token, cuerpo string, cabeceras map[s
 		lector = strings.NewReader(cuerpo)
 	}
 	req := httptest.NewRequest(metodo, ruta, lector)
+	// Par directo sin proxy: la política de IP de identidad sólo acepta un peer loopback sin XFF.
+	req.RemoteAddr = "127.0.0.1:50000"
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

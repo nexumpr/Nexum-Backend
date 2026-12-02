@@ -27,10 +27,10 @@ sustituyen a `tests/unit/dynamo` (adaptadores contra el SDK) ni a la certificaci
 | Sellador de tokens push | REAL (N2): `internal/adapters/crypto` AES-GCM con clave aleatoria de la prueba |
 | Modelo de recomendaciones E055 | REAL (N2): `ml.Load()` embebido |
 | Worker de lectura masiva E063 | REAL (N2): `notifications.ReadAllWorker.Ciclo` |
-| Persistencia (DynamoDB) | SUSTITUIDA: `libroMayor` (existente, `financial_integrity_test.go`) y almacenes con estado nuevos que implementan los puertos |
-| Autorizador de sesión | SUSTITUIDO en `tests/integration` (`sesionesDoble`, con estado: alta/revocación); REAL (`LogoutStore`) en `cmd/server` contra DynamoDB simulado (N3) |
-| Redis / limitadores de cuota | NO usado (limitador nil: no se simula una cuota inexistente; 429 queda fuera) |
-| SES / FCM | NO se envía nada: no hay cliente SES/FCM en ninguna prueba nueva; el token push sólo se sella |
+| Persistencia (DynamoDB) | SUSTITUIDA: `libroMayor` (existente), los almacenes con estado de `tests/integration` y, para identidad, `tests/support/identitystore` (un único propietario de estado para los puertos de registro, login, refresh, logout, sesiones, revocación, cambio y restablecimiento de contraseña, verificación de correo y eliminación de cuenta) |
+| Autorizador de sesión | `sesionesDoble` (alta/revocación) en las pruebas de recursos; en las de identidad es el propio `identitystore.Store` (estado ACTIVE, época y expiración del perfil); REAL (`LogoutStore`) en `cmd/server` contra DynamoDB simulado |
+| Redis / limitadores de cuota | SUSTITUIDOS por `identitystore.Cuotas` (identidad: 429 con Retry-After y fallo cerrado 503); `nil` en el resto de endpoints (sin cuota simulada) |
+| SES / FCM | NO se contacta a ninguno. Correo de E005/E010: `identitystore.Correo` captura destino y token (el envío de E005 lo hace el `ResetWorker` REAL); el token push de E059 sólo se sella |
 | AWS, Docker, red | NO |
 
 El libro compartido hace que las pruebas crucen endpoints: E028 -> E026/E050/E051/E053; E031 -> E026/E053;
@@ -52,6 +52,11 @@ E039 -> E044 -> E040/E038/E051; E033 -> E037 -> E026; E044/E047 -> E056; E042 ->
 - `tests/integration/router_notificaciones_test.go`: E061-E063.
 - `tests/integration/router_analitica_test.go`: E052-E056.
 - `tests/integration/router_salud_test.go`: E072, E073.
+- `tests/integration/router_identidad_test.go`: E002-E011 y E014 (`TestRouterIdentidadSesionesE002E003E004E008E009`, `TestRouterIdentidadCuotasYFalloCerradoE002E003`, `TestRouterRecuperacionDeContrasenaE005E006`, `TestRouterCambioDeContrasenaE007`, `TestRouterVerificacionDeCorreoE010E011`, `TestRouterEliminacionDeCuentaE014`).
+- `tests/integration/router_exportacion_test.go`: E020 (`Fuente` compuesta sobre los dobles de la suite).
+- `tests/integration/router_bootstrap_test.go`: E021.
+- `tests/support/identitystore/identitystore.go` y `dobles.go`: doble de identidad con estado compartido (nuevo, propietario único) y adaptadores de prueba de correo, cuotas y lease. `tests/support/memorystore` no se modifica; el nuevo almacén lo envuelve para E001.
+- `tests/integration/router_soporte_test.go`: `llamar` fija `RemoteAddr` loopback (la política de IP de identidad sólo acepta un peer loopback sin XFF).
 - `cmd/server/integracion_estaticos_test.go`: E015, E022, E023, E070, E071, E074, E075 (composición real `montarOleada1..5`).
 - `tests/integration/financial_integrity_test.go`: único cambio, el doble `libroMayor` ahora excluye el tombstone de E031 de los agregados (los adaptadores reales lo excluyen).
 - Reutilizados sin cambio: `tests/integration/register_http_test.go` (E001), `tests/integration/http_integracion_test.go`, `cmd/server/matriz_endpoints_test.go`.
@@ -72,16 +77,16 @@ verificados como cadena, nunca float. T = `TestRouter...` en `tests/integration`
 | ID | Método ruta | Nivel | Prueba concreta (caso) | Qué verifica / estado |
 |---|---|---|---|---|
 | E001 | POST /auth/register | N1 | `register_http_test.go`: `TestRegisterHTTPRespuesta201Completa`, `TestRegisterHTTPTwoInstancesSameKeyReplay`, `...SameEmailDifferentKeys`, `...RateLimited`, `...Unavailable` | Router real + `RegisterService` real + `memorystore`: 201 completo, replay idempotente, correo duplicado, 429, 503. Reutilizado |
-| E002 | POST /auth/login | N3 (parcial) | `cmd/server` matriz (credencial/entrada); handler: `tests/unit/transport/login_v602_test.go` | NO acreditado N1: sin almacén con estado de identidad/sesión. Ver §6 |
-| E003 | POST /auth/refresh | N3 (parcial) | `refresh_handler_test.go`, `tests/unit/dynamo/refresh_chain_test.go` | NO acreditado N1: rotación/replay/familia sólo con dobles por handler y adaptador |
-| E004 | POST /auth/logout | N3 (parcial) | `logout_v602_test.go`; en `tests/integration` la revocación de sesión se prueba como efecto (`autenticacion_E043_a_E047_E026_E051`: tras `sesiones.revocar` el mismo token da 401 `UNAUTHORIZED`) | Efecto de revocación sí; el endpoint E004 en sí NO acreditado N1 |
-| E005 | POST /auth/password/forgot | N3 (parcial) | `password_forgot_error_test.go` | NO acreditado N1 (outbox/SES) |
-| E006 | POST /auth/password/reset | N3 (parcial) | `password_reset_confirm_test.go` | NO acreditado N1 |
-| E007 | POST /auth/password/change | N3 (parcial) | `password_change_test.go`; la matriz sólo logra 503 fail-closed (requiere Redis) | NO acreditado N1 |
-| E008 | GET /auth/sessions | N3 (parcial) | `sessions_test.go`, `sessions_cuota_test.go` | NO acreditado N1 |
-| E009 | DELETE /auth/sessions/{id} | N3 (parcial) | `session_revoke_test.go` | NO acreditado N1 |
-| E010 | POST /auth/email-verification/request | N3 (parcial) | `email_verification_request_test.go` | NO acreditado N1 (SES) |
-| E011 | POST /auth/email-verification/confirm | N3 (parcial) | `email_verification_confirm_test.go` | NO acreditado N1 |
+| E002 | POST /auth/login | N3 | `TestRouterIdentidadSesionesE002E003E004E008E009/E002_validacion_y_credenciales_sin_enumeracion`, `.../E002_login_correcto_crea_sesion_y_tokens_utilizables`; `TestRouterIdentidadCuotasYFalloCerradoE002E003` | Argon2id real y emisor RS256 real. Content-Type, email, password, campo extra, platform ios -> 400; contraseña errónea, cuenta inexistente y cuenta DISABLED -> 401 `UNAUTHORIZED` con el mismo mensaje; OK 200 con 8 campos, `expiresIn 900`, sesión ACTIVE persistida, localizador por digest (no el refresh en claro), el access token autoriza E008; cuota 429 `Retry-After 30`; Redis caído 503. Sin sesión creada en los rechazos |
+| E003 | POST /auth/refresh | N3 | `.../E003_rotacion_replay_revoca_la_familia`; `TestRouterIdentidadCuotasYFalloCerradoE002E003` | Cuerpo vacío 400; token desconocido y deviceId distinto 401; rotación 200 (refresh nuevo, mismo sessionId, localizador anterior CONSUMED, nuevo ACTIVE, nuevo access válido); replay del consumido 409 `CONFLICT` y sesión REVOKED `REFRESH_REPLAY_DETECTED`; el refresh legítimo posterior 401 y los access tokens de la sesión 401; Redis caído 503 |
+| E004 | POST /auth/logout | N3 | `.../E004_cierre_de_sesion_revoca_acceso_y_refresh` | 204 sin cuerpo; sesión REVOKED `USER_LOGOUT`; localizador de refresh vigente REVOKED; refresh 401; el mismo access ya no autoriza (segundo logout 401); otra sesión del titular sigue operativa |
+| E005 | POST /auth/password/forgot | N3 | `TestRouterRecuperacionDeContrasenaE005E006/E005_validacion_y_respuesta_identica_con_y_sin_cuenta`, `.../E005_el_worker_real_entrega_el_correo_y_cierra_el_trabajo`, `.../E005_E006_cuotas_y_fallo_cerrado`, `.../E005_fallo_de_correo_reintenta_sin_perder_el_trabajo` | Email inválido 422; campo extra/JSON roto 400; 202 `{status:accepted,requestId}` idéntico con y sin cuenta (misma admisión RESET#, trabajo sólo con cuenta); no envía en la petición; el `ResetWorker` REAL entrega 1 correo (destino y token de 43 caracteres capturados, sin SES) y no reenvía; proveedor caído -> el siguiente ciclo lo entrega; cuota 429 `Retry-After 900` sin nuevo trabajo; Redis caído 503 sin aceptar trabajo |
+| E006 | POST /auth/password/reset | N3 | `.../E006_validacion_y_token_invalido`, `.../E006_restablece_invalida_sesiones_y_el_token_es_de_un_solo_uso`, `.../E005_E006_cuotas_y_fallo_cerrado` | Token del correo capturado por E005. Contraseña corta/ausente 422; token desconocido 400; OK 200: hash, versión y `sessionEpoch` avanzan, el access previo da 401 (época A6), login con la clave vieja 401 y con la nueva 200; segundo uso 409 `CONFLICT`; B intacta; cuota 429; Redis caído 503 |
+| E007 | POST /auth/password/change | N3 | `TestRouterCambioDeContrasenaE007/rechazos_sin_efecto`, `.../cambio_correcto_revoca_todas_las_sesiones_del_titular`, `.../cuota_y_fallo_cerrado` | Clave corta / actual incorrecta 422, campo extra 400 (sin escritura); OK 200 con época+1 y versión+1: el access actual y el de otra sesión del titular dan 401, B sigue 200; login con la clave vieja 401; cuota 429; limitador caído 503 |
+| E008 | GET /auth/sessions | N3 | `.../E008_listado_paginado_aislado_y_sin_campos_internos` | 3 sesiones de A en 2 páginas (limit=2) sin duplicados, 5 campos por ítem, exactamente 1 `current`, la revocada por replay sale `revoked:true`, sin refreshHash/jti/familia/dispositivo; cursor de otro limit o de otro titular 400, cursor corto y limit=101 400; B ve sólo la suya |
+| E009 | DELETE /auth/sessions/{sessionId} | N3 | `.../E009_revocacion_ajena_inexistente_idempotente_y_rechazo_posterior` | uuid inválido 400; inexistente y de otro titular 404 (la sesión de A queda ACTIVE); 204 sin cuerpo con motivo `USER_REVOKED_SESSION`; repetir 204; el access de la sesión revocada 401; E008 la refleja `revoked:true`; B intacta |
+| E010 | POST /auth/email-verification/request | N3 | `TestRouterVerificacionDeCorreoE010E011/E010_emite_token_de_un_solo_uso_y_envia_el_correo`, `.../E010_fallo_de_correo_503_sin_simular_envio`, `.../cuotas_y_fallo_cerrado` | 202; token persistido (sólo su hash) y correo capturado al destino del perfil con token de 43 caracteres y vida de 30 min; proveedor caído 503 sin registrar un envío; ya verificado 409 sin correo; cuota 429 sin token ni correo nuevos |
+| E011 | POST /auth/email-verification/confirm | N3 | `.../E011_validacion_y_token_inexistente`, `.../E011_confirma_una_vez_y_E010_deja_de_enviar`, `.../cuotas_y_fallo_cerrado` | Token corto 400; campo extra 400; desconocido 400 (perfil sin verificar); OK 200 con `emailVerified` y versión+1; segundo uso 409; E002 posterior devuelve `emailVerified:true`; B intacta; cuota 429 |
 
 ### 4.2 Perfil, configuración y privacidad (E012-E025, E057-E058, E068-E069)
 
@@ -89,14 +94,14 @@ verificados como cadena, nunca float. T = `TestRouter...` en `tests/integration`
 |---|---|---|---|---|
 | E012 | GET /users/me | N1 | `TestRouterPerfilE012E013/E012_perfil_del_titular_conocido` | Perfiles A ("Ana", verificado) y B sembrados -> 200, 6 campos exactos, `Cache-Control: private, no-store`, B ve el suyo. Aut. |
 | E013 | PATCH /users/me | N1 | `TestRouterPerfilE012E013/E013_modificacion_precondiciones_y_campos_no_modificados` | Sin If-Match 428; `"v9"` 412 `VERSION_CONFLICT`; `displayName:""` 422; campo ajeno 400; válido 200 (v1->v2, email intacto, ETag `"v2"`); If-Match viejo 412; E012 refleja; B intacto. Aut. |
-| E014 | DELETE /users/me | N3 (parcial) | `e014_delete_handler_test.go`, `cmd/server/e014_purga_test.go`, `tests/unit/dynamo/e014_*` | NO acreditado N1: purga multi-ítem sin almacén con estado |
+| E014 | DELETE /users/me | N3 | `TestRouterEliminacionDeCuentaE014/rechazos_sin_efecto`, `.../aceptada_programa_la_purga_y_revoca_todas_las_sesiones`, `.../segunda_solicitud_y_aislamiento_entre_titulares` | Frase errónea / clave incorrecta / sin clave 422, campo extra y Content-Type 400 (perfil intacto, sin purga); 202 con recibo de 5 campos (`scheduled`, `sessionsRevoked:true`), perfil `DELETION_PENDING` con época+1 y versión+1, control con hash del correo; todos los access/refresh/login de la cuenta dejan de funcionar; segunda solicitud 401; B intacta. SOLO la solicitud: la purga multi-ítem posterior NO se ejecuta aquí (ver §6) |
 | E015 | GET /privacy/notices/current | N1 (composición real) | `cmd/server` `TestIntegracionEstaticosPublicosE015E022E023E070E071/E015_aviso_vigente_con_fecha_inmutable`; `TestIntegracionE015FailClosedSinFechaEfectiva` | Con `E015_EFFECTIVE_AT=2026-11-20T00:00:00Z`: 200, versión `2026-11-v3`, fecha exacta, texto/url/contenido no vacíos; sin fecha 503 `CONTENT_NOT_AVAILABLE`. Pública |
 | E016 | GET /users/me/consents | N1 | `TestRouterConsentimientosE016E017/E016_*` | Vacío -> lista vacía; tras E017 historial de 3 en orden, paginación limit=2 sin duplicados, cursor de otro titular/otro limit 400, limit 0/101 400, B sólo ve la suya. Aut. |
 | E017 | POST /users/me/consents | N1 | `TestRouterConsentimientosE016E017/E017_registro_validacion_y_denegacion_explicita` | Sin `granted` 422, propósito inválido 422, versión vacía 422, tipo erróneo 400 (sin escritura); `granted:false` se conserva (201, 5 campos); historial de sólo adición. Aut. |
 | E018 | GET /users/me/onboarding | N1 | `TestRouterOnboardingE018E019/E018_sin_estado_404`, `.../E019_completar_conserva_campos_no_enviados_y_E018_lo_refleja` | Sin ítem 404 `NOT_FOUND`; tras E019 refleja pasos/permisos/version=3; B 404. Aut. |
 | E019 | PATCH /users/me/onboarding | N1 | `TestRouterOnboardingE018E019/E019_validacion_y_creacion`, `.../E019_completar_...` | Paso inexistente 422; campo desconocido 400; creación v1 con pasos en orden canónico, `done=false`, `completedAt=null`; completar fija `completedAt` y lo conserva; `microphone` no enviado se conserva. Aut. |
-| E020 | GET /users/me/export | N3 (parcial) | `tests/unit/transport/export_test.go`, `tests/unit/dynamo/export_*` | NO acreditado N1: `Fuente` de 12 colecciones sin doble integrado |
-| E021 | GET /bootstrap | N3 (parcial) | `internal/transport/http/bootstrap_handler_test.go`; matriz tolera 500 por perfil incoherente | NO acreditado N1 |
+| E020 | GET /users/me/export | N1 | `TestRouterExportacionE020/E020_recorre_las_8_colecciones_con_singletons_en_cada_pagina`, `.../E020_contenido_exacto_decimales_y_sin_campos_internos`, `.../E020_validacion_de_cursor_limite_y_aislamiento` | Servicio REAL con una `Fuente` que compone los dobles de la suite: 16 filas de 8 colecciones en 4 páginas (limit=4) sin duplicados ni exceso, los 6 singletons completos en cada página, movimiento/aportación/presupuesto creados por E028/E044/E049; importes exactos (`250.75`, `200.00`, `18500.50`), efecto de E044 en la meta (`200.00`), perfil con 6 campos, dispositivo con 5 campos sin token ni huella, nada de B; limit 0/101/abc, cursor corto/manipulado/de otro titular 400; B 2 movimientos y singletons nulos; sin perfil 404 |
+| E021 | GET /bootstrap | N1 | `TestRouterBootstrapE021/E021_agrega_perfil_resumen_y_catalogo`, `.../E021_refleja_E013_y_E028_y_no_cruza_titulares`, `.../E021_rechaza_parametros_y_metodo_y_sin_perfil_404` | Perfil + resumen + catálogo; el resumen coincide campo a campo con E026; tras E013 (nombre, versión 2) y E028 (gasto 250.75) cambia a `1250.75`/neto `3749.25`; B ve lo suyo; query 400; sin perfil 404 |
 | E022 | GET /catalogs/categories | N1 (composición real) | `cmd/server` `.../E022_categorias_catalogo_conocido` | 7 categorías exactas (id/name/type), `public, max-age=300`. Pública |
 | E023 | GET /catalogs/frequencies | N1 (composición real) | `cmd/server` `.../E023_frecuencias_catalogo_conocido` | 7 frecuencias en orden (`weekly`..`annual`), 2 campos. Pública |
 | E024 | GET /income | N1 | `TestRouterIngresoE024E025` | A sin ingreso 404; B (seed 10000.00 mensual v3) -> 200 `"10000.00"`, ETag `"v3"`; tras E025 refleja `"20000.00"`; B intacto. Aut. |
@@ -174,26 +179,30 @@ verificados como cadena, nunca float. T = `TestRouter...` en `tests/integration`
 
 ## 5. Recuento por nivel
 
-Acreditados a nivel N1/N2/N3 con prueba por endpoint (62 de 75): E001, E012, E013, E015, E016, E017, E018, E019, E022, E023, E024, E025, E026,
-E027-E031, E032-E036, E037, E038-E041, E042, E043-E047, E048-E051, E052-E056, E057, E058, E059, E060, E061-E063, E064-E067, E068, E069, E070, E071,
-E072, E073, E074, E075.
+Acreditados con prueba por endpoint (75 de 75 con el alcance de cada nivel). Reparto:
 
-- N1 puro: 55 (todos salvo los N2 y los dos N3 abajo; E001 incluido).
-- N2 (adaptador real en entorno de prueba): E052, E055 (modelo K-Means), E059, E060 (sellador AES-GCM), E063 (worker READALL real) = 5.
-- N3 (composición real + DynamoDB simulado para la sesión): E074, E075 = 2.
-- Sin integración por endpoint (13): E002-E011, E014, E020, E021 (ver §6).
+- N1 (router + servicio real + doble con estado): E001, E012, E013, E016-E019, E020, E021, E024-E051 (salvo los N2 indicados), E053, E054, E056-E058, E061, E062, E064-E069, E072, E073; con contenido estático real de `cmd/server`: E015, E022, E023, E070, E071.
+- N2 (adaptador real en entorno de prueba): E052, E055 (modelo K-Means), E059, E060 (sellador AES-GCM), E063 (ReadAllWorker real) = 5.
+- N3 (dependencia externa SIMULADA y declarada): E002-E011 y E014 (identidad: hasher Argon2id y emisor RS256 reales; almacén `tests/support/identitystore`, limitadores Redis `Cuotas`, correo capturado `Correo`, lease `Arrendador`; ResetWorker real en E005) = 11; E074, E075 (composición real de `cmd/server` con DynamoDB simulado para la sesión) = 2.
+- N4: no se afirma para ninguno.
 
-## 6. Endpoints NO acreditados y causa exacta
+Alcance honesto de lo acreditado (ver §6): E014 prueba la SOLICITUD y sus efectos (perfil `DELETION_PENDING`, época, sesiones, control del trabajo), no la purga multi-ítem posterior; E005/E010 usan un correo en memoria (no SES) y E005/E006/E010/E011 los limitadores simulados (no Redis).
 
-| ID | Causa |
-|---|---|
-| E002, E003, E004, E008, E009 | Requieren un almacén de identidad con estado coherente entre 5 puertos (`LoginStore`, `RefreshStore` con cadena de rotación y revocación de familia, `LogoutStore`, `SessionsStore`, `SessionRevokeStore`) y el hasher Argon2id. No existe ningún doble integrado reutilizable (`memorystore` sólo cubre `RegisterStore`); construirlo y validar la semántica de rotación/replay excedía este frente. Evidencia vigente: pruebas por handler en `tests/unit/transport` y adaptadores en `tests/unit/dynamo` (no router+estado) |
-| E005, E006, E007, E010, E011 | Dependen de outbox/SES (envío simulado) y de limitadores Redis (E007 y E010 devuelven 503 fail-closed sin Redis en el router). Faltan dobles de outbox y de limitador con estado |
-| E014 | Purga multi-ítem de cuenta (punteros, tombstones, caches) sin almacén integrado con estado |
-| E020 | `Fuente` con 12 colecciones: exige componer todos los almacenes anteriores en un exportador; no se completó |
-| E021 | Agrega perfil, ingreso, onboarding, preferencias y metas; no se compuso con los almacenes nuevos |
+## 6. Pendientes y límites de la acreditación
 
-Estos 13 siguen cubiertos únicamente por: matriz transversal de cmd/server (N3: 401, fail-closed), pruebas por handler/adaptador y la certificación N4 histórica (no reejecutada aquí).
+Pendientes de integración por endpoint: ninguno (0).
+
+Límites que NO se cierran con esta evidencia y quedan en otros niveles:
+
+| Tema | Límite | Dónde está cubierto |
+|---|---|---|
+| Persistencia DynamoDB | Ningún doble prueba condiciones de DynamoDB reales (CAS, TransactWrite, TTL) | `tests/unit/dynamo` (adaptadores) y N4 histórica |
+| Purga de cuenta (E014) | El doble programa el trabajo; el worker multi-ítem de purga y las lecturas posteriores no se ejecutan | `cmd/server/e014_purga_test.go`, `tests/unit/dynamo/e014_*` |
+| SES / FCM / Redis | Correo capturado en memoria; limitadores y lease simulados; el backoff de reintento del worker de E005 no se aplica en el doble (sólo el estado PENDIENTE) | `internal/adapters/ses`, pruebas de adaptador, N4 |
+| Concurrencia multi-nodo | Los CAS se verifican secuencialmente, no entre dos nodos | `tests/unit/dynamo`, tests de concurrencia existentes |
+| `-race` | NOT_RUN (sin cgo/gcc) | CI |
+
+Cobertura transversal ya existente (`cmd/server/matriz_endpoints_test.go`): contrato 75/62/13, 12 casos de credencial inválida x 62 operaciones protegidas, entrada inválida y fail-closed por operación (N3).
 
 ## 7. Hallazgos
 
@@ -203,6 +212,8 @@ Sin defectos funcionales reproducibles en código productivo. Observaciones (no 
 2. E068/E012 (GET) no emiten `ETag` (el contrato sólo exige `Cache-Control`); el cliente usa `version` del cuerpo para `If-Match`. Coherente con el OpenAPI; sólo se documenta.
 3. E033/E065 con título/nombre vacío responden 400 (forma) y no 422; E043 suma incompleta responde 422 `BUSINESS_RULE_VIOLATION`. Consistente con el reparto 400/422 documentado en los servicios.
 4. El doble `libroMayor` preexistente no excluía el tombstone de E031 en los agregados; se corrigió el doble (los adaptadores reales sí lo excluyen), sin tocar código productivo.
+5. E007 responde 200 (no 202) con `{status:"accepted",requestId}`, igual que E006 y E011; coincide con el comentario del handler ("Contrato: 200 Accepted"). Los códigos de validación difieren por endpoint (E006 contraseña corta 422; E011 token corto 400; E014 frase errónea 422): se verificaron tal cual los emite el código vigente.
+6. E009 responde 404 con código `RESOURCE_NOT_FOUND`, mientras el resto de la API usa `NOT_FOUND`. Es el comportamiento vigente del handler; sólo se documenta (no se modifica código productivo).
 
 ## 8. Ejecución (resultado real)
 
@@ -212,13 +223,12 @@ Entorno: Windows, Go local, sin Docker/WSL/AWS/red. Fecha 2026-12-02.
 |---|---|
 | `gofmt -l cmd tests internal pkg` | sin salida (limpio) |
 | `go vet ./cmd/... ./tests/...` | sin hallazgos |
-| `go test -count=1 ./tests/integration/... ./cmd/... -timeout 300s` | PASS (`tests/integration` y `cmd/server`) |
-| `go test -count=1 -v ./tests/integration/ -run TestRouter` | 18 pruebas + 70 subpruebas = 88 PASS, 0 FAIL, 0 SKIP |
-| `go test -count=1 -v ./cmd/server -run TestIntegracion` | 3 pruebas + 12 subpruebas = 15 PASS, 0 FAIL, 0 SKIP |
-| `go test -count=1 ./tests/unit/transport/... ./tests/security/...` | PASS (sin regresión de suites afectadas) |
-| `go test -race ...` | NOT_RUN: `-race` exige cgo y no hay `gcc` en este equipo (CI ejecuta `go test -race ./tests/integration/...` en el job `integracion`) |
-| Sensibilidad (mutación puntual por `-overlay`, árbol intacto) | `FormatETag` alterado -> 6 pruebas nuevas FALLAN (Metas, Movimientos, Perfil, Ingreso, Recordatorios, Recurrentes); sin overlay PASS |
+| `go test -count=1 ./tests/integration/... ./cmd/... ./tests/support/... ./tests/unit/transport/... ./tests/security/...` | PASS en todos los paquetes con pruebas |
+| `go test -count=1 -v ./tests/integration/ -run TestRouter` | 125 PASS (pruebas + subpruebas), 0 FAIL, 0 SKIP |
+| `go test -count=1 -v ./cmd/server -run TestIntegracion` | 15 PASS, 0 FAIL, 0 SKIP |
+| `go test -race ...` | NOT_RUN: `-race` exige cgo y no hay `gcc` en este equipo (CI ejecuta `go test -race ./tests/integration/...`) |
+| Sensibilidad (mutación puntual por `-overlay`, árbol intacto, ronda anterior) | `FormatETag` alterado -> 6 pruebas FALLAN; sin overlay PASS |
 
-Total nuevo: 103 casos PASS, 0 FAIL, 0 N/A (cada prueba nueva se ejecutó), 13 endpoints pendientes.
+Total nuevo: 140 casos PASS (125 + 15), 0 FAIL, 0 N/A, 0 endpoints pendientes.
 
-`INTEGRACION_ENDPOINTS_ACREDITADOS=62/75` (N1/N2/N3 en entorno de prueba; ninguno implica DynamoDB productivo ni despliegue).
+`INTEGRACION_ENDPOINTS_ACREDITADOS=75/75` (N1/N2/N3 en entorno de prueba; ninguno implica DynamoDB productivo, SES/Redis reales ni despliegue).
