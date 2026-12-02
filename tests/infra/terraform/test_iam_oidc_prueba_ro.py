@@ -49,11 +49,22 @@ class RolPruebaSoloLectura(unittest.TestCase):
         self.assertIn("enable_oidc_prueba_ro_role  = var.iam_enable_oidc_prueba_ro_role", _leer(ENV / "main.tf"))
 
     def test_exige_proveedor_oidc_existente(self) -> None:
-        self.assertIn("condition     = local.oidc_enabled", self.rol)
-        self.assertIn("github_oidc_provider_arn", self.rol)
+        self.assertIn('condition     = var.oidc_prueba_provider_arn != ""', self.rol)
+        self.assertIn("oidc_prueba_provider_arn", self.rol)
         # el proveedor no se crea ni se consulta en el modulo
         self.assertNotIn("aws_iam_openid_connect_provider", self.tf)
         self.assertNotIn("data.aws_iam_openid_connect_provider", self.tf)
+
+    def test_proveedor_propio_no_activa_los_roles_oidc_heredados(self) -> None:
+        # Regresion del plan real: con el ARN compartido, informar el proveedor activaba terraform_plan[0] (count por
+        # local.oidc_enabled) y cambiaba iam_preconditions. El rol de prueba usa su propia variable.
+        self.assertNotIn("github_oidc_provider_arn", self.tf)
+        self.assertNotIn("local.oidc_enabled", self.tf)
+        self.assertIn('variable "oidc_prueba_provider_arn"', _leer(MODULO / "variables.tf"))
+        self.assertIn("oidc_prueba_provider_arn    = var.iam_oidc_prueba_provider_arn", _leer(ENV / "main.tf"))
+        pre = self.main.split('resource "terraform_data" "iam_preconditions"', 1)[1].split("lifecycle", 1)[0]
+        self.assertNotIn("oidc_prueba_provider_arn", pre)
+        self.assertIn("oidc_enabled = var.github_oidc_provider_arn", self.main)
 
     def test_nombre_resultante_exacto(self) -> None:
         self.assertIn('name                 = "${local.nombre}-github-oidc-prueba-ro"', self.rol)
@@ -66,7 +77,7 @@ class RolPruebaSoloLectura(unittest.TestCase):
     def test_trust_exacto_un_unico_sub_sin_comodines(self) -> None:
         trust = self.tf.split("trust_policy_oidc_prueba_ro = {", 1)[1].split("resource ", 1)[0]
         self.assertIn('Action = "sts:AssumeRoleWithWebIdentity"', trust)
-        self.assertIn("Federated = var.github_oidc_provider_arn", trust)
+        self.assertIn("Federated = var.oidc_prueba_provider_arn", trust)
         self.assertIn('"${local.github_issuer}:aud" = local.github_audience', trust)
         self.assertIn('"${local.github_issuer}:sub" = local.github_subject_oidc_prueba', trust)
         self.assertEqual(trust.count(":sub"), 1)

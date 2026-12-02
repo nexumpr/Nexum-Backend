@@ -6,7 +6,8 @@
 #
 # Desactivado por defecto (count = 0): sin la variable en true no se crea ningun recurso.
 # El proveedor OIDC existente NO se crea ni se importa aqui: se referencia por ARN
-# (var.github_oidc_provider_arn), igual que los demas roles OIDC del modulo.
+# (var.oidc_prueba_provider_arn), una variable PROPIA: asi informar el proveedor para este rol no activa los roles
+# OIDC heredados (plan/apply/validacion CI), que cuelgan de github_oidc_provider_arn.
 
 locals {
   github_subject_oidc_prueba = "repo:nexumpr@${local.github_owner_id}/Nexum-Backend@${local.github_repo_id}:environment:aws-oidc-prueba"
@@ -16,7 +17,7 @@ locals {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = var.github_oidc_provider_arn
+        Federated = var.oidc_prueba_provider_arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
@@ -44,8 +45,8 @@ resource "aws_iam_role" "oidc_prueba_ro" {
 
   lifecycle {
     precondition {
-      condition     = local.oidc_enabled
-      error_message = "enable_oidc_prueba_ro_role exige github_oidc_provider_arn (proveedor existente verificado)."
+      condition     = var.oidc_prueba_provider_arn != ""
+      error_message = "enable_oidc_prueba_ro_role exige oidc_prueba_provider_arn (proveedor existente verificado)."
     }
   }
 }

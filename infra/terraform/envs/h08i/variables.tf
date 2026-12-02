@@ -723,9 +723,15 @@ variable "iam_enable_apply_oidc_role" {
 }
 
 variable "iam_enable_oidc_prueba_ro_role" {
-  description = "Activa el rol OIDC de prueba de solo lectura (Q31-E3); requiere iam_github_oidc_provider_arn y Gate de apply"
+  description = "Activa el rol OIDC de prueba de solo lectura (Q31-E3); requiere iam_oidc_prueba_provider_arn y Gate de apply"
   type        = bool
   default     = false
+}
+
+variable "iam_oidc_prueba_provider_arn" {
+  description = "ARN del proveedor OIDC existente solo para el rol de prueba de solo lectura; no activa los roles OIDC heredados (a diferencia de iam_github_oidc_provider_arn)"
+  type        = string
+  default     = ""
 }
 
 variable "iam_apply_environment_protected" {
